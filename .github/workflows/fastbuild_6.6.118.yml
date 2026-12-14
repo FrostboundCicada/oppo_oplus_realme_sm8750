@@ -90,6 +90,11 @@ on:
         required: true
         type: boolean
         default: 'false'
+      build_agcdroid:
+        description: '同时构建 AGCdroid kagc.ko（使用本次完全相同的内核源码、配置、工具链和 Module.symvers）'
+        required: true
+        type: boolean
+        default: false
       kernel_suffix:
         description: '内核后缀(留空默认,开头别加连字符,勿加空格等影响指令运行的保留字符)'
         required: false
@@ -981,7 +986,57 @@ jobs:
           fi
 
           make -j$(nproc --all) LLVM=1 ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- CC="$(pwd)/cc-wrapper" LD="$(pwd)/ld-wrapper" HOSTLD=ld.lld O=out KCFLAGS+=-O2 KCFLAGS+=-Wno-error Image
-          
+
+          # 可选：在同一源码树、同一最终 .config 和同一 Clang 18 环境中生成
+          # Module.symvers，再编译 AGCdroid。默认关闭，不改变常规内核构建行为。
+          if [[ "${{ inputs.build_agcdroid }}" == "true" ]]; then
+            set -euo pipefail
+            echo "===== AGCdroid: 生成与本次内核完全对应的模块构建信息 ====="
+            make -j$(nproc --all) LLVM=1 ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- CC="$(pwd)/cc-wrapper" LD="$(pwd)/ld-wrapper" HOSTLD=ld.lld O=out KCFLAGS+=-O2 KCFLAGS+=-Wno-error modules
+
+            test -s out/Module.symvers || { echo "::error::内核 modules 构建未生成 out/Module.symvers"; exit 1; }
+            test -s out/.config || { echo "::error::内核 .config 不存在"; exit 1; }
+
+            KREL="$(make -s LLVM=1 ARCH=arm64 O=out kernelrelease)"
+            EXPECTED_KREL="6.6.118-android15-8-g29d86c5fc9dd-abogki428889875-4k"
+            echo "kernelrelease=$KREL"
+            if [[ "$KREL" != "$EXPECTED_KREL" ]]; then
+              echo "::error::构建内核版本不匹配：期望 $EXPECTED_KREL，实际 $KREL"
+              exit 1
+            fi
+
+            cd ..
+            git clone --recurse-submodules https://github.com/FrostboundCicada/AGCdroid.git AGCdroid
+            cd AGCdroid
+            git clone https://github.com/Dere3046/KMSDK.git .sdk
+            git -C .sdk checkout 3d5d68645e7696a6174e327acd10f49e02404b96
+            ./.sdk/scripts/sdk install
+
+            export PATH="$GITHUB_WORKSPACE/kernel_workspace/clang18/bin:$GITHUB_WORKSPACE/kernel_workspace/build-tools/bin:$PATH"
+            export LLVM=1 ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu-
+            export KBUILD_OUTPUT="$GITHUB_WORKSPACE/kernel_workspace/common/out"
+            make VER=android15-6.6.118 KDIR="$GITHUB_WORKSPACE/kernel_workspace/common"
+
+            KO="out/android15-6.6.118/kagc.ko"
+            test -s "$KO" || { echo "::error::AGCdroid 未生成 kagc.ko"; find out -type f -name '*.ko' -print; exit 1; }
+            strings "$KO" | grep -F "$EXPECTED_KREL" >/dev/null || {
+              echo "::error::kagc.ko 的 .modinfo 中未找到预期内核版本 $EXPECTED_KREL"
+              strings "$KO" | grep -E 'vermagic|6\.6\.' || true
+              exit 1
+            }
+
+            {
+              echo "kernel_release=$KREL"
+              echo "kernel_source=https://github.com/cctv18/android_kernel_common_oneplus_sm8750/tree/oneplus/sm8750_b_16.0.0_oneplus_13_6.6.118"
+              echo "kernel_workflow_commit=$GITHUB_SHA"
+              echo "agcdroid_commit=$(git rev-parse HEAD)"
+              echo "kmsdk_commit=$(git -C .sdk rev-parse HEAD)"
+              echo "clang_version=$($GITHUB_WORKSPACE/kernel_workspace/clang18/bin/clang --version | head -n1)"
+              echo "module_sha256=$(sha256sum "$KO" | awk '{print $1}')"
+            } > "$GITHUB_WORKSPACE/kernel_workspace/agcdroid-build-info.txt"
+            echo "✓ AGCdroid kagc.ko 构建及版本标记验证通过"
+          fi
+
           echo "--- 编译后环境时间: $(LD_PRELOAD=$PRELOAD_LIBS date) ---"
           LD_PRELOAD=$PRELOAD_LIBS stat ./Makefile
           echo "内核编译完成！"
@@ -1114,6 +1169,20 @@ jobs:
         with:
           name: ccache-debug-log
           path: ${{ github.workspace }}/kernel_workspace/ccache.log
+          archive: true
+
+      - name: 上传 AGCdroid 模块及内核 ABI 构建信息
+        if: inputs.build_agcdroid
+        uses: actions/upload-artifact@v7
+        with:
+          name: AGCdroid-kagc-6.6.118
+          path: |
+            kernel_workspace/AGCdroid/out/android15-6.6.118/kagc.ko
+            kernel_workspace/common/out/Module.symvers
+            kernel_workspace/common/out/.config
+            kernel_workspace/common/out/include/config/kernel.release
+            kernel_workspace/agcdroid-build-info.txt
+          if-no-files-found: error
           archive: true
 
       - name: 上传 ZIP 工件
