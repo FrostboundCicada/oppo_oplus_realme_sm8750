@@ -622,6 +622,9 @@ jobs:
           echo "正在启用启用内核级基带保护支持…"
           cd kernel_workspace
           echo "CONFIG_BBG=y" >> ./common/arch/arm64/configs/gki_defconfig
+          # cctv18/Baseband-guard 的 Kconfig 中 BBG_BLOCK_RECOVERY 默认 y，会锁死 recovery_a/b；
+          # 显式置为 not set，使 baseband_guard.h 把 "recovery" 编入 allowlist_names。
+          echo "# CONFIG_BBG_BLOCK_RECOVERY is not set" >> ./common/arch/arm64/configs/gki_defconfig
           cd ./common
           curl -sSL https://github.com/cctv18/Baseband-guard/raw/master/setup.sh | bash
           sed -i '/^config LSM$/,/^help$/{ /^[[:space:]]*default/ { /baseband_guard/! s/selinux/selinux,baseband_guard/ } }' security/Kconfig
@@ -876,6 +879,9 @@ jobs:
           echo "ADIOS: ${{ github.event.inputs.adios_enable }}" >> ./ak3.log
           echo "Re-Kernel: ${{ github.event.inputs.rekernel_enable }}" >> ./ak3.log
           echo "BBG: ${{ github.event.inputs.baseband_guard }}" >> ./ak3.log
+          if [[ "${{ github.event.inputs.baseband_guard }}" == "true" ]]; then
+            echo "BBG_BLOCK_RECOVERY: n (recovery_a/b 已放行)" >> ./ak3.log
+          fi
           zip -z ../$AK3_NAME < ./ak3.log
 
       - name: 上传 Ccache 调试日志
