@@ -258,9 +258,21 @@ jobs:
       - name: 添加KernelSU及KPM补丁
         id: ksu_version
         run: |
+          set -euo pipefail
           cd kernel_workspace
+          apply_patch_checked() {
+            local patch_file="$1" strip="$2"
+            shift 2
+            if patch --batch --forward --dry-run -p"$strip" "$@" < "$patch_file"; then
+              patch --batch --forward -p"$strip" "$@" < "$patch_file"
+            elif patch --batch --reverse --dry-run -p"$strip" "$@" < "$patch_file"; then
+              echo "✓ 已检测到补丁已完整应用：$patch_file"
+            else
+              echo "::error::补丁无法正向应用，且无法确认已完整应用：$patch_file"
+              exit 1
+            fi
+          }
           if [[ "${{ github.event.inputs.ksu_type }}" == "sukisu" ]]; then
-            set -euo pipefail
             echo "正在配置 SukiSU-Nova 官方最新提交..."
             if [[ "${{ github.event.inputs.susfs_enable }}" == "true" ]]; then
               # builtin 分支携带 SUSFS Kconfig；必须与官方 builtin 分支当前 HEAD 精确一致。
@@ -376,7 +388,7 @@ jobs:
             sed -i "s/KSU_VERSION_TAG_FALLBACK := v0.0.1/KSU_VERSION_TAG_FALLBACK := $KSU_GIT_TAG/g" kernel/Kbuild
             cd ../common/drivers/kernelsu
             wget https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/$GITHUB_REF_NAME/other_patch/apk_sign.patch
-            patch -p2 -N -F 3 < apk_sign.patch || true
+            apply_patch_checked apk_sign.patch 2 -F 3
           elif [[ ${{ github.event.inputs.ksu_type }} == "ksu" ]]; then
             echo "正在配置原版 KernelSU (tiann/KernelSU)..."
             curl -LSs "https://raw.githubusercontent.com/tiann/KernelSU/refs/heads/main/kernel/setup.sh" | bash -s main
@@ -388,31 +400,23 @@ jobs:
           else
             echo "已选择无内置KernelSU模式，跳过KernelSU配置..."
           fi
-            cd ./KernelSU
-
-            echo "===== SukiSU commit ====="
-            git rev-parse HEAD
-
-            echo "===== KPM 相关源码位置 ====="
-            grep -RnsE 'sukisu_kpm_version|Stub function called' \
-            kernel --include='*.c' --include='*.h' || true
-
-            echo "===== KPM 配置定义 ====="
-            grep -RnsE 'config KPM|CONFIG_KPM' \
-            kernel --include='Kconfig*' --include='*.h' || true
-
-
-            echo "===== KPM stub implementation ====="
-            sed -n '1,150p' kernel/extension/kpm/kpm.c
-
-            echo "===== KPM implementation files ====="
-            find kernel/extension/kpm -maxdepth 3 -type f -print
-
-            echo "===== KPM patch repository references ====="
-            grep -RnsE 'KernelPatch|KPM.*patch|kpm.*patch' \
-            ../ --include='*.sh' --include='*.yml' \
-            --include='*.yaml' --include='*.patch' \
-            --exclude-dir=.git 2>/dev/null | head -n 100 || true
+          if [[ "${{ github.event.inputs.ksu_type }}" == "sukisu" ]]; then
+            (
+              cd ./KernelSU
+              echo "===== SukiSU commit ====="
+              git rev-parse HEAD
+              echo "===== KPM 相关源码位置 ====="
+              grep -RnsE 'sukisu_kpm_version|Stub function called' kernel --include='*.c' --include='*.h' || true
+              echo "===== KPM 配置定义 ====="
+              grep -RnsE 'config KPM|CONFIG_KPM' kernel --include='Kconfig*' --include='*.h' || true
+              echo "===== KPM stub implementation ====="
+              sed -n '1,150p' kernel/extension/kpm/kpm.c
+              echo "===== KPM implementation files ====="
+              find kernel/extension/kpm -maxdepth 3 -type f -print
+              echo "===== KPM patch repository references ====="
+              grep -RnsE 'KernelPatch|KPM.*patch|kpm.*patch' ../ --include='*.sh' --include='*.yml' --include='*.yaml' --include='*.patch' --exclude-dir=.git 2>/dev/null | head -n 100 || true
+            )
+          fi
 
       - name: 应用官方 SUSFS 补丁
         id: susfs_version
@@ -596,22 +600,46 @@ jobs:
                           if needle in line:
                               print(f"  {path}:{i}: {line.strip()}")
                       raise SystemExit(1)
-          print("已验证 execveat / faccessat / newfstatat / reboot 四个 Hook。")
+          print("已强制验证 execveat / reboot Hook；faccessat / newfstatat 按 SUSFS handler ABI 条件验证，使用 struct filename ** 接口时明确跳过 syscall-level hook。")
           print("提示：Android 15 不强制要求 Android 16 新增的 newfstat 返回 Hook。")
           PYHOOK
 
       - name: 应用lz4 1.10.0 & zstd 1.5.7补丁
         if: (inputs.lz4_enable)
         run: |
+          set -euo pipefail
           echo "正在添加lz4 1.10.0 & zstd 1.5.7补丁…"
           cd kernel_workspace
+          apply_patch_checked() {
+            local patch_file="$1" strip="$2"
+            shift 2
+            if patch --batch --forward --dry-run -p"$strip" "$@" < "$patch_file"; then
+              patch --batch --forward -p"$strip" "$@" < "$patch_file"
+            elif patch --batch --reverse --dry-run -p"$strip" "$@" < "$patch_file"; then
+              echo "✓ 已检测到补丁已完整应用：$patch_file"
+            else
+              echo "::error::补丁无法正向应用，且无法确认已完整应用：$patch_file"
+              exit 1
+            fi
+          }
+          apply_git_patch_checked() {
+            local patch_file="$1"
+            if git apply --check "$patch_file"; then
+              git apply "$patch_file"
+            elif git apply --reverse --check "$patch_file"; then
+              echo "✓ 已检测到 Git 补丁已完整应用：$patch_file"
+            else
+              echo "::error::Git 补丁无法正向应用，且无法确认已完整应用：$patch_file"
+              exit 1
+            fi
+          }
           git clone --depth=1 https://github.com/$GITHUB_REPOSITORY.git -b $GITHUB_REF_NAME $GITHUB_ACTOR
           cp ./$GITHUB_ACTOR/zram_patch/001-lz4.patch ./common/
           cp ./$GITHUB_ACTOR/zram_patch/lz4armv8.S ./common/lib
           cp ./$GITHUB_ACTOR/zram_patch/002-zstd.patch ./common/
           cd ./common
-          git apply -p1 < 001-lz4.patch || true
-          patch -p1 < 002-zstd.patch || true
+          apply_git_patch_checked 001-lz4.patch
+          apply_patch_checked 002-zstd.patch 1
           if ! grep -q "LZ4_arm64_decompress_safe" crypto/lz4.c || ! grep -q "LZ4_arm64_decompress_safe" crypto/lz4hc.c; then
             echo "::error::001-lz4.patch 未生效"
             exit 1
@@ -625,6 +653,7 @@ jobs:
       - name: 应用 lz4kd 补丁
         if: (inputs.lz4kd_enable)
         run: |
+          set -euo pipefail
           echo "正在添加lz4kd补丁…"
           cd kernel_workspace
           if [ ! -d "SukiSU_patch" ]; then
@@ -635,7 +664,14 @@ jobs:
           cp -r ../SukiSU_patch/other/zram/lz4k/lib/* ./lib
           cp -r ../SukiSU_patch/other/zram/lz4k/crypto/* ./crypto
           cp ../SukiSU_patch/other/zram/zram_patch/${{ env.KERNEL_VERSION }}/lz4kd.patch ./
-          patch -p1 -F 3 < lz4kd.patch || true
+          if patch --batch --forward --dry-run -p1 -F 3 < lz4kd.patch; then
+            patch --batch --forward -p1 -F 3 < lz4kd.patch
+          elif patch --batch --reverse --dry-run -p1 -F 3 < lz4kd.patch; then
+            echo "✓ 已检测到 lz4kd.patch 已完整应用"
+          else
+            echo "::error::lz4kd.patch 无法正向应用，且无法确认已完整应用"
+            exit 1
+          fi
           
       - name: 添加SUSFS 配置项
         if: ${{ (inputs.susfs_enable) && (github.event.inputs.ksu_type) != 'none' }}
@@ -729,8 +765,7 @@ jobs:
           echo "CONFIG_IP6_NF_NAT=y" >> ./common/arch/arm64/configs/gki_defconfig
           echo "CONFIG_IP6_NF_TARGET_MASQUERADE=y" >> ./common/arch/arm64/configs/gki_defconfig
           cd common
-          wget https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/$GITHUB_REF_NAME/other_patch/config.patch
-          patch -p1 -F 3 < config.patch || true
+          # 不再修改 kernel/config_data；保留 .config 中真实的 IPv6 NAT 配置。
 
       - name: 添加 BBR 等一系列拥塞控制算法
         run: |
@@ -755,14 +790,27 @@ jobs:
       - name: 启用 Droidspaces 容器支持
         run: |
           if [[ "${{ github.event.inputs.droidspaces_enable }}" != "false" ]]; then
+            set -euo pipefail
             echo "正在启用 Droidspaces 容器支持..."
             cd kernel_workspace/common
+            apply_patch_checked() {
+              local patch_file="$1" strip="$2"
+              shift 2
+              if patch --batch --forward --dry-run -p"$strip" "$@" < "$patch_file"; then
+                patch --batch --forward -p"$strip" "$@" < "$patch_file"
+              elif patch --batch --reverse --dry-run -p"$strip" "$@" < "$patch_file"; then
+                echo "✓ 已检测到补丁已完整应用：$patch_file"
+              else
+                echo "::error::补丁无法正向应用，且无法确认已完整应用：$patch_file"
+                exit 1
+              fi
+            }
             wget https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/$GITHUB_REF_NAME/droidspaces_patch/fix_sysvipc_kabi_6_7_8.patch
-            patch -p1 -F 3 < fix_sysvipc_kabi_6_7_8.patch || true
+            apply_patch_checked fix_sysvipc_kabi_6_7_8.patch 1 -F 3
             wget https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/$GITHUB_REF_NAME/droidspaces_patch/fix_oplus_bsp_midas.patch
-            patch -p1 -F 3 < fix_oplus_bsp_midas.patch || true
+            apply_patch_checked fix_oplus_bsp_midas.patch 1 -F 3
             wget https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/$GITHUB_REF_NAME/ddl_hit_hook.patch
-            patch --batch --forward -p1 -F 3 < ddl_hit_hook.patch
+            apply_patch_checked ddl_hit_hook.patch 1 -F 3
             python3 - <<'PYDDL'
           from pathlib import Path
           import re
@@ -790,8 +838,8 @@ jobs:
           PYDDL
             wget https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/$GITHUB_REF_NAME/droidspaces_patch/ntsync_base.patch
             wget https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/$GITHUB_REF_NAME/droidspaces_patch/ntsync_compat_${{ env.ANDROID_VERSION }}-${{ env.KERNEL_VERSION }}.patch
-            patch -p1 -F 3 < ntsync_base.patch || true
-            patch -p1 -F 3 < ntsync_compat_${{ env.ANDROID_VERSION }}-${{ env.KERNEL_VERSION }}.patch || true
+            apply_patch_checked ntsync_base.patch 1 -F 3
+            apply_patch_checked ntsync_compat_${{ env.ANDROID_VERSION }}-${{ env.KERNEL_VERSION }}.patch 1 -F 3
             
             echo "CONFIG_PID_NS=y" >> ./arch/arm64/configs/gki_defconfig
             echo "CONFIG_IPC_NS=y" >> ./arch/arm64/configs/gki_defconfig
@@ -806,13 +854,13 @@ jobs:
             echo "CONFIG_NTSYNC=y" >> ./arch/arm64/configs/gki_defconfig
             # LXC 支持 + KABI 兼容（overlayfs / netns / nftables / cgroup / module）
             wget https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/$GITHUB_REF_NAME/droidspaces_patch/Kernel_6.6.patch
-            patch --batch --forward -p1 -F 3 < Kernel_6.6.patch
+            apply_patch_checked Kernel_6.6.patch 1 -F 3
             if [[ "${{ github.event.inputs.droidspaces_enable }}" == "extend" ]]; then
               echo "正在启用容器环境扩展支持..."
               echo "CONFIG_BT_HCIVHCI=y" >> ./arch/arm64/configs/gki_defconfig
               echo "CONFIG_STATIC_USERMODEHELPER=n" >> ./arch/arm64/configs/gki_defconfig
               wget https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/$GITHUB_REF_NAME/droidspaces_patch/evdi_drm.patch
-              patch -p1 -F 3 < evdi_drm.patch || true
+              apply_patch_checked evdi_drm.patch 1 -F 3
               echo "CONFIG_DRM_LINDROID_EVDI=y" >> ./arch/arm64/configs/gki_defconfig
             fi
           fi
@@ -1046,6 +1094,45 @@ jobs:
           done
           echo "✅ KPM 配置验证通过"
 
+      - name: 硬性验证网络增强与 DroidSpaces 最终配置
+        working-directory: kernel_workspace/common
+        shell: bash
+        run: |
+          set -euo pipefail
+          CONFIG=out/.config
+          if [[ ! -s "$CONFIG" ]]; then
+            echo "::error::最终 .config 不存在或为空: $CONFIG"
+            exit 1
+          fi
+
+          require_y() {
+            local sym="$1"
+            if ! grep -q "^${sym}=y$" "$CONFIG"; then
+              echo "::error::${sym}=y 未进入最终 .config"
+              grep -E "^(# )?${sym}(=| is not set)" "$CONFIG" || true
+              exit 1
+            fi
+            echo "✓ ${sym}=y"
+          }
+
+          if [[ "${{ github.event.inputs.better_net }}" == "true" ]]; then
+            echo "===== IPv6 NAT / 网络增强最终配置 ====="
+            require_y CONFIG_IP6_NF_NAT
+            require_y CONFIG_IP6_NF_TARGET_MASQUERADE
+          fi
+
+          if [[ "${{ github.event.inputs.droidspaces_enable }}" != "false" ]]; then
+            echo "===== DroidSpaces 最终配置 ====="
+            for sym in CONFIG_PID_NS CONFIG_IPC_NS CONFIG_USER_NS CONFIG_SYSVIPC CONFIG_DEVTMPFS CONFIG_NAMESPACES CONFIG_POSIX_MQUEUE CONFIG_NTSYNC CONFIG_CFS_BANDWIDTH CONFIG_CGROUP_PIDS CONFIG_NF_TABLES CONFIG_NETFILTER_XT_MATCH_ADDRTYPE CONFIG_NETFILTER_XT_TARGET_LOG CONFIG_NETFILTER_XT_MATCH_RECENT; do
+              require_y "$sym"
+            done
+            if [[ "${{ github.event.inputs.droidspaces_enable }}" == "extend" ]]; then
+              require_y CONFIG_BT_HCIVHCI
+              require_y CONFIG_DRM_LINDROID_EVDI
+            fi
+          fi
+          echo "✓ 已选择功能的关键配置均进入最终 .config"
+
       - name: 保存新的 ccache 缓存
         if: (inputs.ccache_update) || steps.ccache-restore.outputs.cache-hit != 'true'
         uses: actions/cache/save@v5
@@ -1081,9 +1168,9 @@ jobs:
           fi
           # 不再下载 KPN zip，因为已经源码级集成
           if [[ -n "${{ github.event.inputs.kernel_suffix }}" ]]; then
-            AK3_NAME=AnyKernel3_${KSU_TYPENAME}_${{ env.KSUVER }}_${{ env.KERNEL_VERSION }}_${{ github.event.inputs.kernel_suffix }}.zip
+            AK3_NAME=AnyKernel3_${KSU_TYPENAME}_${{ env.KSUVER }}_${{ env.KERNEL_VERSION }}.${{ env.SUB_VERSION }}_${{ github.event.inputs.kernel_suffix }}.zip
           else
-            AK3_NAME=AnyKernel3_${KSU_TYPENAME}_${{ env.KSUVER }}_${{ env.KERNEL_VERSION }}_${{ env.KERNEL_NAME }}.zip
+            AK3_NAME=AnyKernel3_${KSU_TYPENAME}_${{ env.KSUVER }}_${{ env.KERNEL_VERSION }}.${{ env.SUB_VERSION }}_${{ env.KERNEL_NAME }}.zip
           fi
           zip -r ../$AK3_NAME ./*
           echo "ak3name=$AK3_NAME" >> $GITHUB_OUTPUT
