@@ -687,11 +687,20 @@ jobs:
           echo "CONFIG_CC_OPTIMIZE_FOR_PERFORMANCE=y" >> ./common/arch/arm64/configs/gki_defconfig
           sed -i 's/check_defconfig//' ./common/build.config.gki
           echo "CONFIG_HEADERS_INSTALL=n" >> ./common/arch/arm64/configs/gki_defconfig
-          
+
+          # Droidspaces 容器完整能力：CPU 配额与 pids 限制
+          echo "CONFIG_CFS_BANDWIDTH=y" >> ./common/arch/arm64/configs/gki_defconfig
+          echo "CONFIG_CGROUP_PIDS=y" >> ./common/arch/arm64/configs/gki_defconfig
+          # 现代防火墙 / nftables 与块层 IO 延迟统计
+          echo "CONFIG_NF_TABLES=y" >> ./common/arch/arm64/configs/gki_defconfig
+          echo "CONFIG_BLK_CGROUP_IOLATENCY=y" >> ./common/arch/arm64/configs/gki_defconfig
+          # 注意：CONFIG_HMBIRD_SCHED、CONFIG_LRU_GEN[_ENABLED]、CONFIG_ZRAM_WRITEBACK
+          # 已由上游 gki_defconfig 启用，此处不重复添加。
+
           cd common
           wget https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/$GITHUB_REF_NAME/other_patch/cve-2026-43499-rtmutex-6.6.patch
           patch -p1 -F 3 < cve-2026-43499-rtmutex-6.6.patch
-          
+
       - name: 启用网络功能增强优化配置
         if: (inputs.better_net)
         run: |
