@@ -1042,6 +1042,33 @@ jobs:
             echo "✅ SUSFS 配置前置校验通过，开始编译 Image"
           fi
 
+          # 在耗时的 Image 编译前验证网络增强与 DroidSpaces 关键配置。
+          require_config_y() {
+            local sym="$1"
+            if ! grep -q "^${sym}=y$" out/.config; then
+              echo "::error::${sym}=y 未进入最终 .config"
+              grep -E "^(# )?${sym}(=| is not set)" out/.config || true
+              exit 1
+            fi
+            echo "✓ ${sym}=y"
+          }
+          if [[ "${{ github.event.inputs.better_net }}" == "true" ]]; then
+            echo "===== IPv6 NAT / 网络增强最终配置 ====="
+            for sym in CONFIG_BPF_STREAM_PARSER CONFIG_NETFILTER_XT_SET CONFIG_IP_SET CONFIG_IP6_NF_NAT CONFIG_IP6_NF_TARGET_MASQUERADE; do
+              require_config_y "$sym"
+            done
+          fi
+          if [[ "${{ github.event.inputs.droidspaces_enable }}" != "false" ]]; then
+            echo "===== DroidSpaces 最终配置 ====="
+            for sym in CONFIG_PID_NS CONFIG_IPC_NS CONFIG_USER_NS CONFIG_SYSVIPC CONFIG_DEVTMPFS CONFIG_NAMESPACES CONFIG_POSIX_MQUEUE CONFIG_NTSYNC CONFIG_CFS_BANDWIDTH CONFIG_CGROUP_PIDS CONFIG_NF_TABLES CONFIG_NETFILTER_XT_MATCH_ADDRTYPE CONFIG_NETFILTER_XT_TARGET_LOG CONFIG_NETFILTER_XT_MATCH_RECENT; do
+              require_config_y "$sym"
+            done
+            if [[ "${{ github.event.inputs.droidspaces_enable }}" == "extend" ]]; then
+              require_config_y CONFIG_BT_HCIVHCI
+              require_config_y CONFIG_DRM_LINDROID_EVDI
+            fi
+          fi
+          echo "✓ 已选择功能的关键配置均进入最终 .config"
           make -j$(nproc --all) LLVM=1 ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- CC="$(pwd)/cc-wrapper" LD="$(pwd)/ld-wrapper" HOSTLD=ld.lld O=out KCFLAGS+=-O2 KCFLAGS+=-Wno-error Image
           
           echo "--- 编译后环境时间: $(LD_PRELOAD=$PRELOAD_LIBS date) ---"
@@ -1092,46 +1119,6 @@ jobs:
             echo "✓ ${sym}=y"
           done
           echo "✅ KPM 配置验证通过"
-
-      - name: 硬性验证网络增强与 DroidSpaces 最终配置
-        working-directory: kernel_workspace/common
-        shell: bash
-        run: |
-          set -euo pipefail
-          CONFIG=out/.config
-          if [[ ! -s "$CONFIG" ]]; then
-            echo "::error::最终 .config 不存在或为空: $CONFIG"
-            exit 1
-          fi
-
-          require_y() {
-            local sym="$1"
-            if ! grep -q "^${sym}=y$" "$CONFIG"; then
-              echo "::error::${sym}=y 未进入最终 .config"
-              grep -E "^(# )?${sym}(=| is not set)" "$CONFIG" || true
-              exit 1
-            fi
-            echo "✓ ${sym}=y"
-          }
-
-          if [[ "${{ github.event.inputs.better_net }}" == "true" ]]; then
-            echo "===== IPv6 NAT / 网络增强最终配置 ====="
-            for sym in CONFIG_BPF_STREAM_PARSER CONFIG_NETFILTER_XT_SET CONFIG_IP_SET CONFIG_IP6_NF_NAT CONFIG_IP6_NF_TARGET_MASQUERADE; do
-              require_y "$sym"
-            done
-          fi
-
-          if [[ "${{ github.event.inputs.droidspaces_enable }}" != "false" ]]; then
-            echo "===== DroidSpaces 最终配置 ====="
-            for sym in CONFIG_PID_NS CONFIG_IPC_NS CONFIG_USER_NS CONFIG_SYSVIPC CONFIG_DEVTMPFS CONFIG_NAMESPACES CONFIG_POSIX_MQUEUE CONFIG_NTSYNC CONFIG_CFS_BANDWIDTH CONFIG_CGROUP_PIDS CONFIG_NF_TABLES CONFIG_NETFILTER_XT_MATCH_ADDRTYPE CONFIG_NETFILTER_XT_TARGET_LOG CONFIG_NETFILTER_XT_MATCH_RECENT; do
-              require_y "$sym"
-            done
-            if [[ "${{ github.event.inputs.droidspaces_enable }}" == "extend" ]]; then
-              require_y CONFIG_BT_HCIVHCI
-              require_y CONFIG_DRM_LINDROID_EVDI
-            fi
-          fi
-          echo "✓ 已选择功能的关键配置均进入最终 .config"
 
       - name: 保存新的 ccache 缓存
         if: (inputs.ccache_update) || steps.ccache-restore.outputs.cache-hit != 'true'
