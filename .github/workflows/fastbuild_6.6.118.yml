@@ -764,7 +764,6 @@ jobs:
           echo "CONFIG_IP_SET_LIST_SET=y" >> ./common/arch/arm64/configs/gki_defconfig
           echo "CONFIG_IP6_NF_NAT=y" >> ./common/arch/arm64/configs/gki_defconfig
           echo "CONFIG_IP6_NF_TARGET_MASQUERADE=y" >> ./common/arch/arm64/configs/gki_defconfig
-          cd common
           # 不再修改 kernel/config_data；保留 .config 中真实的 IPv6 NAT 配置。
 
       - name: 添加 BBR 等一系列拥塞控制算法
@@ -1117,8 +1116,9 @@ jobs:
 
           if [[ "${{ github.event.inputs.better_net }}" == "true" ]]; then
             echo "===== IPv6 NAT / 网络增强最终配置 ====="
-            require_y CONFIG_IP6_NF_NAT
-            require_y CONFIG_IP6_NF_TARGET_MASQUERADE
+            for sym in CONFIG_BPF_STREAM_PARSER CONFIG_NETFILTER_XT_SET CONFIG_IP_SET CONFIG_IP6_NF_NAT CONFIG_IP6_NF_TARGET_MASQUERADE; do
+              require_y "$sym"
+            done
           fi
 
           if [[ "${{ github.event.inputs.droidspaces_enable }}" != "false" ]]; then
