@@ -213,6 +213,26 @@ jobs:
           git diff --check -- fs/f2fs/super.c fs/f2fs/file.c
           echo "✓ F2FS truncate 修复结构与 diff whitespace 检查通过"
 
+      - name: 回移植 F2FS truncate 转换失败路径 page-cache 清理修复
+        run: |
+          set -euo pipefail
+          cd kernel_workspace/common
+          PATCH_FILE=ack-f2fs-truncate-error-pagecache-cleanup.patch
+          wget --fail --https-only -O "$PATCH_FILE" "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/ack_backports/f2fs/0003-f2fs-truncate-first-page-on-error.patch"
+          if patch --batch --forward --dry-run -p1 < "$PATCH_FILE"; then
+            patch --batch --forward -p1 < "$PATCH_FILE"
+            echo "✓ F2FS truncate 转换失败路径 page-cache 清理修复已应用"
+          elif patch --batch --reverse --dry-run -p1 < "$PATCH_FILE"; then
+            echo "✓ F2FS truncate 转换失败路径修复已存在，跳过重复应用"
+          else
+            echo "::error::F2FS truncate 转换失败路径补丁无法正向应用，反向检查也未通过"
+            exit 1
+          fi
+          grep -Fq 'Always truncate page #0 to avoid page cache' fs/f2fs/file.c
+          grep -Fq 'F2FS_BLK_END_BYTES(0)' fs/f2fs/file.c
+          git diff --check -- fs/f2fs/file.c
+          echo "✓ F2FS truncate 转换失败路径修复结构与 diff whitespace 检查通过"
+
       - name: 配置ccache目录
         run: |
           echo "CCACHE_DIR=$HOME/.ccache_${{ env.KERNEL_VERSION }}.${{ env.SUB_VERSION }}" >> $GITHUB_ENV
