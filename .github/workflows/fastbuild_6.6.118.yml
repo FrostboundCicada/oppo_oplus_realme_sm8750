@@ -176,7 +176,7 @@ jobs:
           set -euo pipefail
           cd kernel_workspace/common
           PATCH_FILE=ack-f2fs-quota-freeze-remount.patch
-          wget --fail --https-only -O "$PATCH_FILE" "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_REF_NAME/ack_backports/f2fs/0001-f2fs-quota-freeze-remount-fix.patch"
+          wget --fail --https-only -O "$PATCH_FILE" "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/ack_backports/f2fs/0001-f2fs-quota-freeze-remount-fix.patch"
           if patch --batch --forward --dry-run -p1 < "$PATCH_FILE"; then
             patch --batch --forward -p1 < "$PATCH_FILE"
             echo "✓ ACK F2FS quota freeze/remount 修复已应用"
