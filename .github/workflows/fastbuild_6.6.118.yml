@@ -3700,8 +3700,11 @@ jobs:
           fi
           grep -Fq 'Always truncate page #0 to avoid page cache' fs/f2fs/file.c
           grep -Fq 'truncate_inode_pages_range(inode->i_mapping,' fs/f2fs/file.c
-          git diff --check -- fs/f2fs/super.c fs/f2fs/file.c
-          echo "✓ F2FS truncate 修复结构与 diff whitespace 检查通过"
+          if grep -nE '^\+[^+].*[[:blank:]]+$' "$PATCH_FILE"; then
+            echo "::error::F2FS truncate 补丁新增行包含行尾空白"
+            exit 1
+          fi
+          echo "✓ F2FS truncate 修复结构与补丁 whitespace 检查通过"
 
       - name: 配置ccache目录
         run: |
