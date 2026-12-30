@@ -1,79 +1,27 @@
 From 76050d7c2fd155b4893572cdb00163d8ed720aa2 Mon Sep 17 00:00:00 2001
 From: Chao Yu <chao@kernel.org>
-Subject: [PATCH] BACKPORT: f2fs: fix quota flush and remount lock-holder paths
+Subject: [PATCH] BACKPORT: f2fs: wire freeze-aware sync wrapper
 
-Backport the Android Common Kernel 6.6 fixes for two F2FS quota paths:
-- Run the PAGEFAULT freeze sync pass as the s_umount lock holder so the
-  checkpoint/quota flush does not exhaust retries.
-- Clear umount_lock_holder when quota filename duplication fails during
-  remount, rather than leaving a stale task pointer.
-
-The target BSP already contains umount_lock_holder and the surrounding
-F2FS quota/checkpoint implementation.
+The target BSP already contains the freeze-aware f2fs_sync_fs_super()
+wrapper and the remount error-path umount_lock_holder cleanup. Only
+wire the existing wrapper into f2fs_sops.
 
 (cherry picked from commit f6f8f34480c78eade6542faea6386c47c9b4c6b3)
 (cherry picked from commit 3f140a60c92a5e2e9885adac70cd3686ba4ee19a)
 
 ---
- fs/f2fs/super.c | 23 +++++++++++++++++++++--
- 1 file changed, 21 insertions(+), 2 deletions(-)
+ fs/f2fs/super.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
 
 diff --git a/fs/f2fs/super.c b/fs/f2fs/super.c
-index 000000000000..000000000000 100644
 --- a/fs/f2fs/super.c
 +++ b/fs/f2fs/super.c
-@@ -1757,6 +1757,25 @@
- 	return err;
- }
- 
-+static int f2fs_sync_fs_super(struct super_block *sb, int sync)
-+{
-+	struct f2fs_sb_info *sbi = F2FS_SB(sb);
-+	bool freeze_sync = sync &&
-+			sb->s_writers.frozen == SB_FREEZE_PAGEFAULT;
-+	int err;
-+
-+	/* freeze_super() holds s_umount for write during this sync pass. */
-+	if (freeze_sync)
-+		sbi->umount_lock_holder = current;
-+
-+	err = f2fs_sync_fs(sb, sync);
-+
-+	if (freeze_sync)
-+		sbi->umount_lock_holder = NULL;
-+
-+	return err;
-+}
-+
- static int f2fs_freeze(struct super_block *sb)
- {
- 	struct f2fs_sb_info *sbi = F2FS_SB(sb);
-@@ -2447,8 +2447,9 @@
- 			if (!org_mount_opt.s_qf_names[i]) {
- 				for (j = 0; j < i; j++)
- 					kfree(org_mount_opt.s_qf_names[j]);
--				return -ENOMEM;
-+				err = -ENOMEM;
-+				goto restore_holder;
- 			}
- 		} else {
- 			org_mount_opt.s_qf_names[i] = NULL;
- 		}
-@@ -2749,6 +2749,7 @@
- 	sbi->mount_opt = org_mount_opt;
- 	sb->s_flags = old_sb_flags;
- 
-+restore_holder:
- 	sbi->umount_lock_holder = NULL;
- 	return err;
- }
-@@ -3329,6 +3329,6 @@
- 	.evict_inode	= f2fs_evict_inode;
- 	.put_super	= f2fs_put_super;
--	.sync_fs	= f2fs_sync_fs;
-+	.sync_fs	= f2fs_sync_fs_super;
- 	.freeze_fs	= f2fs_freeze;
- 	.unfreeze_fs	= f2fs_unfreeze;
- 	.statfs		= f2fs_statfs,
--- 
+@@ -3348,7 +3348,7 @@ static const struct super_operations f2fs_sops = {
+ 	.evict_inode	= f2fs_evict_inode,
+ 	.put_super	= f2fs_put_super,
+-	.sync_fs	= f2fs_sync_fs,
++	.sync_fs	= f2fs_sync_fs_super,
+ 	.freeze_fs	= f2fs_freeze,
+ 	.unfreeze_fs	= f2fs_unfreeze,
+--
 2.43.0
