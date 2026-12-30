@@ -190,8 +190,11 @@ jobs:
           grep -Eq '^[[:space:]]*\.sync_fs[[:space:]]*= f2fs_sync_fs_super,' fs/f2fs/super.c
           grep -Fq 'goto restore_holder;' fs/f2fs/super.c
           grep -Eq '^restore_holder:' fs/f2fs/super.c
-          if grep -nE '^\\+[^+].*[[:blank:]]+
-
+          if grep -nE '^\+[^+].*[[:blank:]]+$' "$PATCH_FILE"; then
+            echo "::error::F2FS quota 补丁新增行包含行尾空白"
+            exit 1
+          fi
+          echo "✓ F2FS 修复结构与补丁 whitespace 检查通过"
       - name: 回移植 F2FS truncate 错误路径 page-cache 修复
         run: |
           set -euo pipefail
@@ -209,8 +212,11 @@ jobs:
           fi
           grep -Fq 'Always truncate page #0 to avoid page cache' fs/f2fs/file.c
           grep -Fq 'truncate_inode_pages_range(inode->i_mapping,' fs/f2fs/file.c
-          if grep -nE '^\\+[^+].*[[:blank:]]+
-
+          if grep -nE '^\+[^+].*[[:blank:]]+$' "$PATCH_FILE"; then
+            echo "::error::F2FS truncate 补丁新增行包含行尾空白"
+            exit 1
+          fi
+          echo "✓ F2FS truncate 修复结构与补丁 whitespace 检查通过"
       - name: 配置ccache目录
         run: |
           echo "CCACHE_DIR=$HOME/.ccache_${{ env.KERNEL_VERSION }}.${{ env.SUB_VERSION }}" >> $GITHUB_ENV
