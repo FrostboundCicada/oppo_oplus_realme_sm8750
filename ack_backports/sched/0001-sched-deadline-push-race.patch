@@ -1,4 +1,4 @@
-From ebf2b91a09fd0000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From ebf2b91a09fda690109418cdb59478e587fb0207 Mon Sep 17 00:00:00 2001
 Subject: [PATCH] BACKPORT: sched/deadline: Fix race in push_dl_task()
 
 When find_lock_later_rq() drops rq->lock while acquiring the destination
@@ -6,7 +6,7 @@ runqueue lock, the task can be migrated, run and requeued elsewhere.
 For non-throttled deadline tasks, verify that the task is still the
 head of the pushable list after both locks are held.
 
-(cherry picked from commit ebf2b91a09fd)
+(cherry picked from commit ebf2b91a09fda690109418cdb59478e587fb0207)
 
 ---
  kernel/sched/deadline.c | 49 ++++++++++++++++++++++++++----------------
