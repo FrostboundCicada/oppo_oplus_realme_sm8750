@@ -15,8 +15,8 @@ F2FS quota/checkpoint implementation.
 (cherry picked from commit 3f140a60c92a5e2e9885adac70cd3686ba4ee19a)
 
 ---
- fs/f2fs/super.c | 27 +++++++++++++++++++++++++--
- 1 file changed, 25 insertions(+), 2 deletions(-)
+ fs/f2fs/super.c | 23 +++++++++++++++++++++--
+ 1 file changed, 21 insertions(+), 2 deletions(-)
 
 diff --git a/fs/f2fs/super.c b/fs/f2fs/super.c
 index 000000000000..000000000000 100644
@@ -48,7 +48,7 @@ index 000000000000..000000000000 100644
  static int f2fs_freeze(struct super_block *sb)
  {
  	struct f2fs_sb_info *sbi = F2FS_SB(sb);
-@@ -2447,10 +2447,11 @@
+@@ -2447,8 +2447,9 @@
  			if (!org_mount_opt.s_qf_names[i]) {
  				for (j = 0; j < i; j++)
  					kfree(org_mount_opt.s_qf_names[j]);
@@ -67,7 +67,7 @@ index 000000000000..000000000000 100644
  	sbi->umount_lock_holder = NULL;
  	return err;
  }
-@@ -3329,7 +3329,7 @@
+@@ -3329,6 +3329,6 @@
  	.evict_inode	= f2fs_evict_inode;
  	.put_super	= f2fs_put_super;
 -	.sync_fs	= f2fs_sync_fs;
