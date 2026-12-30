@@ -16,7 +16,7 @@ wire the existing wrapper into f2fs_sops.
 diff --git a/fs/f2fs/super.c b/fs/f2fs/super.c
 --- a/fs/f2fs/super.c
 +++ b/fs/f2fs/super.c
-@@ -3348,7 +3348,7 @@ static const struct super_operations f2fs_sops = {
+@@ -3348,5 +3348,5 @@ static const struct super_operations f2fs_sops = {
  	.evict_inode	= f2fs_evict_inode,
  	.put_super	= f2fs_put_super,
 -	.sync_fs	= f2fs_sync_fs,
