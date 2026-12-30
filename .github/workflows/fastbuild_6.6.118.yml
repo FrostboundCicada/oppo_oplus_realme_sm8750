@@ -171,6 +171,28 @@ jobs:
             sed -i '$i res=$(echo "$res" | sed '\''s/-dirty//g'\'')' "$f"
           done
 
+      - name: 回移植 ACK 6.6 F2FS quota freeze/remount 修复
+        run: |
+          set -euo pipefail
+          cd kernel_workspace/common
+          PATCH_FILE=ack-f2fs-quota-freeze-remount.patch
+          wget --fail --https-only -O "$PATCH_FILE" "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_REF_NAME/ack_backports/f2fs/0001-f2fs-quota-freeze-remount-fix.patch"
+          if patch --batch --forward --dry-run -p1 < "$PATCH_FILE"; then
+            patch --batch --forward -p1 < "$PATCH_FILE"
+            echo "✓ ACK F2FS quota freeze/remount 修复已应用"
+          elif patch --batch --reverse --dry-run -p1 < "$PATCH_FILE"; then
+            echo "✓ ACK F2FS quota freeze/remount 修复已存在，跳过重复应用"
+          else
+            echo "::error::ACK F2FS quota 补丁无法正向应用，反向检查也未通过"
+            exit 1
+          fi
+          grep -Eq '^static int f2fs_sync_fs_super\(' fs/f2fs/super.c
+          grep -Eq '^[[:space:]]*\.sync_fs[[:space:]]*= f2fs_sync_fs_super,' fs/f2fs/super.c
+          grep -Fq 'goto restore_holder;' fs/f2fs/super.c
+          grep -Eq '^restore_holder:' fs/f2fs/super.c
+          git diff --check -- fs/f2fs/super.c
+          echo "✓ F2FS 修复结构与 diff whitespace 检查通过"
+
       - name: 配置ccache目录
         run: |
           echo "CCACHE_DIR=$HOME/.ccache_${{ env.KERNEL_VERSION }}.${{ env.SUB_VERSION }}" >> $GITHUB_ENV
