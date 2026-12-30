@@ -213,6 +213,26 @@ jobs:
           git diff --check -- fs/f2fs/super.c fs/f2fs/file.c
           echo "✓ F2FS truncate 修复结构与 diff whitespace 检查通过"
 
+      - name: 回移植 ACK 6.6 deadline push 迁移竞态修复
+        run: |
+          set -euo pipefail
+          cd kernel_workspace/common
+          PATCH_FILE=ack-sched-deadline-push-race.patch
+          wget --fail --https-only -O "$PATCH_FILE" "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/ack_backports/sched/0001-sched-deadline-push-race.patch"
+          if patch --batch --forward --dry-run -p1 < "$PATCH_FILE"; then
+            patch --batch --forward -p1 < "$PATCH_FILE"
+            echo "✓ ACK deadline push 迁移竞态修复已应用"
+          elif patch --batch --reverse --dry-run -p1 < "$PATCH_FILE"; then
+            echo "✓ ACK deadline push 迁移竞态修复已存在，跳过重复应用"
+          else
+            echo "::error::deadline push 补丁无法正向应用，反向检查也未通过"
+            exit 1
+          fi
+          grep -Fq 'task != pick_next_pushable_dl_task(rq)' kernel/sched/deadline.c
+          grep -Fq 'task->dl.dl_throttled' kernel/sched/deadline.c
+          git diff --check -- kernel/sched/deadline.c
+          echo "✓ deadline 修复结构与 diff whitespace 检查通过"
+
       - name: 配置ccache目录
         run: |
           echo "CCACHE_DIR=$HOME/.ccache_${{ env.KERNEL_VERSION }}.${{ env.SUB_VERSION }}" >> $GITHUB_ENV
