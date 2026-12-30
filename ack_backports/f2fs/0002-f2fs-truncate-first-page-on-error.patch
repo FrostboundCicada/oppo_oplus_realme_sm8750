@@ -1,0 +1,34 @@
+From 83a8e4efea022506a0e049e7206bdf8be9f78148 Mon Sep 17 00:00:00 2001
+Subject: [PATCH] BACKPORT: f2fs: truncate first page on inline conversion failure
+
+When f2fs_convert_inline_inode() fails in f2fs_truncate(), truncate page
+zero as well to avoid leaking page cache in the inode eviction path.
+
+(cherry picked from commit 83a8e4efea022506a0e049e7206bdf8be9f78148)
+
+---
+ fs/f2fs/file.c | 9 ++++++++-
+ 1 file changed, 8 insertions(+), 1 deletion(-)
+
+diff --git a/fs/f2fs/file.c b/fs/f2fs/file.c
+--- a/fs/f2fs/file.c
++++ b/fs/f2fs/file.c
+@@ -892,7 +892,15 @@ int f2fs_truncate(struct inode *inode)
+ 	/* we should check inline_data size */
+ 	if (!f2fs_may_inline_data(inode)) {
+ 		err = f2fs_convert_inline_inode(inode);
+-		if (err)
++		if (err) {
++			/*
++			 * Always truncate page #0 to avoid page cache
++			 * leak in evict() path.
++			 */
++			truncate_inode_pages_range(inode->i_mapping,
++					F2FS_BLK_TO_BYTES(0),
++					F2FS_BLK_END_BYTES(0));
+ 			return err;
++		}
+ 	}
+ 
+-- 
+2.43.0
