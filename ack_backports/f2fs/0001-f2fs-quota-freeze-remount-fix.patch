@@ -6,8 +6,8 @@ Backport the PAGEFAULT freeze sync wrapper and clear umount_lock_holder
 when remount fails while duplicating journalled quota file names.
 
 ---
- fs/f2fs/super.c | 23 +++++++++++++++++++++--
- 1 file changed, 21 insertions(+), 2 deletions(-)
+ fs/f2fs/super.c | 22 +++++++++++++++++++++-
+ 1 file changed, 21 insertions(+), 1 deletion(-)
 
 diff --git a/fs/f2fs/super.c b/fs/f2fs/super.c
 --- a/fs/f2fs/super.c
@@ -45,7 +45,7 @@ diff --git a/fs/f2fs/super.c b/fs/f2fs/super.c
  
 +restore_holder:
  	sbi->umount_lock_holder = NULL;
-@@ -3329,1 +3329,1 @@
+@@ -3329 +3329 @@
 -	.sync_fs	= f2fs_sync_fs,
 +	.sync_fs	= f2fs_sync_fs_super,
 --
