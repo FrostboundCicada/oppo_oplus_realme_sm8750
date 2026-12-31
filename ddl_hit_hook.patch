@@ -100,7 +100,7 @@ index c26c993e57b1..0442dae4fb37 100644
  static int prepare_coming_module(struct module *mod)
  {
  	int err;
-@@ -3251,6 +3335,8 @@ static int prepare_coming_module(struct module *mod)
+@@ -3251,7 +3335,9 @@ static int prepare_coming_module(struct module *mod)
  	if (err)
  		klp_module_going(mod);
  
