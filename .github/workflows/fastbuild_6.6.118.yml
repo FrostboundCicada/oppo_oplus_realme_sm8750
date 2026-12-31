@@ -788,11 +788,8 @@ jobs:
           sed -i 's/check_defconfig//' ./common/build.config.gki
           echo "CONFIG_HEADERS_INSTALL=n" >> ./common/arch/arm64/configs/gki_defconfig
 
-          # Droidspaces 容器完整能力：CPU 配额与 pids 限制
-          echo "CONFIG_CFS_BANDWIDTH=y" >> ./common/arch/arm64/configs/gki_defconfig
-          echo "CONFIG_CGROUP_PIDS=y" >> ./common/arch/arm64/configs/gki_defconfig
-          # nftables：随 Kernel_6.6.patch 回退暂不启用（netns ext 依赖）
-          echo "CONFIG_BLK_CGROUP_IOLATENCY=y" >> ./common/arch/arm64/configs/gki_defconfig
+          # 【二分】CFS_BANDWIDTH/CGROUP_PIDS/IOLATENCY 三项暂移除（30007 无此三项），
+          # 怀疑 CFS 带宽控制与 oplus_bsp_sched_assist vendor 调度器交互致卡。
           # 注意：CONFIG_HMBIRD_SCHED、CONFIG_LRU_GEN[_ENABLED]、CONFIG_ZRAM_WRITEBACK
           # 已由上游 gki_defconfig 启用，此处不重复添加。
 
@@ -1187,7 +1184,7 @@ jobs:
           fi
           if [[ "${{ github.event.inputs.droidspaces_enable }}" != "false" ]]; then
             echo "===== DroidSpaces 最终配置 ====="
-            for sym in CONFIG_PID_NS CONFIG_IPC_NS CONFIG_USER_NS CONFIG_SYSVIPC CONFIG_DEVTMPFS CONFIG_NAMESPACES CONFIG_POSIX_MQUEUE CONFIG_NTSYNC CONFIG_CFS_BANDWIDTH CONFIG_CGROUP_PIDS CONFIG_NETFILTER_XT_MATCH_ADDRTYPE CONFIG_NETFILTER_XT_TARGET_LOG CONFIG_NETFILTER_XT_MATCH_RECENT; do
+            for sym in CONFIG_PID_NS CONFIG_IPC_NS CONFIG_USER_NS CONFIG_SYSVIPC CONFIG_DEVTMPFS CONFIG_NAMESPACES CONFIG_POSIX_MQUEUE CONFIG_NTSYNC CONFIG_NETFILTER_XT_MATCH_ADDRTYPE CONFIG_NETFILTER_XT_TARGET_LOG CONFIG_NETFILTER_XT_MATCH_RECENT; do
               require_config_y "$sym"
             done
             if [[ "${{ github.event.inputs.droidspaces_enable }}" == "extend" ]]; then
