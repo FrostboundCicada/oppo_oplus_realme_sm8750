@@ -80,6 +80,11 @@ on:
         required: true
         type: boolean
         default: 'false'
+      f2fs_backport_enable:
+        description: '是否应用ACK F2FS回移植补丁(二分定位用;false关闭,true启用)'
+        required: true
+        type: boolean
+        default: 'false'
       binder_opt_enable:
         description: '是否启用Binder直通优化(强制直通路径+免锁统计, 提升IPC吞吐;false关闭,true启用)'
         required: true
@@ -182,6 +187,7 @@ jobs:
           done
 
       - name: 回移植 ACK 6.6 F2FS quota freeze/remount 修复
+        if: (inputs.f2fs_backport_enable)
         run: |
           set -euo pipefail
           cd kernel_workspace/common
@@ -206,6 +212,7 @@ jobs:
           grep -Eq '^restore_holder:' fs/f2fs/super.c
           echo "✓ F2FS 修复结构与补丁 whitespace 检查通过"
       - name: 回移植 F2FS truncate 错误路径 page-cache 修复
+        if: (inputs.f2fs_backport_enable)
         run: |
           set -euo pipefail
           cd kernel_workspace/common
@@ -826,7 +833,7 @@ jobs:
           echo "CONFIG_PSTORE_PMSG=y" >> ./common/arch/arm64/configs/gki_defconfig
           echo "CONFIG_PSTORE_RAM=y" >> ./common/arch/arm64/configs/gki_defconfig
           # 在原 CONFIG_CMDLINE 行尾追加 panic=10（保持 extend 语义）
-          sed -i '/^CONFIG_CMDLINE=/ s/$/ panic=10/' ./common/arch/arm64/configs/gki_defconfig
+          sed -i '/^CONFIG_CMDLINE=/ s/"$/ panic=10"/' ./common/arch/arm64/configs/gki_defconfig
           grep "^CONFIG_CMDLINE=" ./common/arch/arm64/configs/gki_defconfig
 
           cd common
