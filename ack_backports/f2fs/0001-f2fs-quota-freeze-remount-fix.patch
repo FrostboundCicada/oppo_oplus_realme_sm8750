@@ -45,8 +45,12 @@ diff --git a/fs/f2fs/super.c b/fs/f2fs/super.c
  
 +restore_holder:
  	sbi->umount_lock_holder = NULL;
-@@ -3329 +3329 @@
+@@ -3327,5 +3348,5 @@ static const struct super_operations f2fs_sops = {
+ 	.evict_inode	= f2fs_evict_inode,
+ 	.put_super	= f2fs_put_super,
 -	.sync_fs	= f2fs_sync_fs,
 +	.sync_fs	= f2fs_sync_fs_super,
+ 	.freeze_fs	= f2fs_freeze,
+ 	.unfreeze_fs	= f2fs_unfreeze,
 --
 2.43.0

@@ -181,10 +181,10 @@ jobs:
             echo "::error::F2FS quota 补丁新增行包含行尾空白"
             exit 1
           fi
-          if git apply --check "$PATCH_FILE"; then
-            git apply "$PATCH_FILE"
+          if git apply --check --unidiff-zero "$PATCH_FILE"; then
+            git apply --unidiff-zero "$PATCH_FILE"
             echo "✓ ACK F2FS quota freeze/remount 修复已应用"
-          elif git apply --reverse --check "$PATCH_FILE"; then
+          elif git apply --reverse --check --unidiff-zero "$PATCH_FILE"; then
             echo "✓ ACK F2FS quota freeze/remount 修复已存在，跳过重复应用"
           else
             echo "::error::ACK F2FS quota 补丁无法正向应用，反向检查也未通过"
@@ -205,10 +205,10 @@ jobs:
             echo "::error::F2FS truncate 补丁新增行包含行尾空白"
             exit 1
           fi
-          if git apply --check "$PATCH_FILE"; then
-            git apply "$PATCH_FILE"
+          if git apply --check --unidiff-zero "$PATCH_FILE"; then
+            git apply --unidiff-zero "$PATCH_FILE"
             echo "✓ F2FS truncate 错误路径修复已应用"
-          elif git apply --reverse --check "$PATCH_FILE"; then
+          elif git apply --reverse --check --unidiff-zero "$PATCH_FILE"; then
             echo "✓ F2FS truncate 错误路径修复已存在，跳过重复应用"
           else
             echo "::error::F2FS truncate 补丁无法正向应用，反向检查也未通过"
