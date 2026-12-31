@@ -488,7 +488,7 @@ jobs:
           SUSFS_COMMIT="f98f08223bbf469cc0a1542166383d253557fc32"
           echo "SUSFS 钉定提交：$SUSFS_COMMIT"
 
-          git clone susfs4ksu "$SUSFS_REPO" susfs4ksu
+          git clone "$SUSFS_REPO" susfs4ksu
           git -C susfs4ksu checkout -q "$SUSFS_COMMIT"
           ACTUAL=$(git -C susfs4ksu rev-parse HEAD)
           if [[ "$ACTUAL" != "$SUSFS_COMMIT" ]]; then
