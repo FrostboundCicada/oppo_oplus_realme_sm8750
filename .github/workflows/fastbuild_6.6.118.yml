@@ -902,9 +902,10 @@ jobs:
             apply_patch_checked Kernel_6.6.patch 1 -F 3
             if [[ "${{ github.event.inputs.droidspaces_enable }}" == "extend" ]]; then
               echo "正在启用容器环境扩展支持..."
-              # BT depends on RFKILL || !RFKILL; RFKILL=m limits BT to m.
-              # Keep rfkill built-in so Bluetooth core and VHCI can be built-in.
-              echo "CONFIG_RFKILL=y" >> ./arch/arm64/configs/gki_defconfig
+              # 卡首屏修复（对比 261229090749 基线）：rfkill 回归模块化(m)，
+              # 与 ColorOS vendor rfkill 时序一致；BT=y 保留以满足 BT_HCIVHCI=y
+              # 的 Kconfig 硬依赖（drivers/bluetooth 菜单 depends on BT）。
+              echo "CONFIG_RFKILL=m" >> ./arch/arm64/configs/gki_defconfig
               echo "CONFIG_BT=y" >> ./arch/arm64/configs/gki_defconfig
               echo "CONFIG_BT_HCIVHCI=y" >> ./arch/arm64/configs/gki_defconfig
               echo "CONFIG_STATIC_USERMODEHELPER=n" >> ./arch/arm64/configs/gki_defconfig
@@ -1114,7 +1115,12 @@ jobs:
               require_config_y "$sym"
             done
             if [[ "${{ github.event.inputs.droidspaces_enable }}" == "extend" ]]; then
-              require_config_y CONFIG_RFKILL
+              # rfkill 模块化（回归 261229090749 基线）；BT=y + VHCI=y 保留
+              if ! grep -q "^CONFIG_RFKILL=m$" out/.config; then
+                echo "::error::CONFIG_RFKILL 应保持 =m（模块化，回归 261229090749 开机基线）"
+                grep -E "^(# )?CONFIG_RFKILL(=| is not set)" out/.config || true
+                exit 1
+              fi
               require_config_y CONFIG_BT
               require_config_y CONFIG_BT_HCIVHCI
               require_config_y CONFIG_DRM_LINDROID_EVDI
