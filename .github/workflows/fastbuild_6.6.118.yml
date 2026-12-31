@@ -529,9 +529,9 @@ jobs:
             echo "SukiSU-Nova builtin 自带 SUSFS Kconfig；仅应用官方内核侧 SUSFS 补丁，跳过 KernelSU bridge 补丁。"
           fi
           echo "SUSFS_COMMIT=$SUSFS_COMMIT" >> "$GITHUB_ENV"
-          echo "SUSFS_BRANCH=$SUSFS_BRANCH" >> "$GITHUB_ENV"
+          echo "SUSFS_BRANCH=pinned-f98f082" >> "$GITHUB_ENV"
           echo "susfs_commit=$SUSFS_COMMIT" >> "$GITHUB_OUTPUT"
-          echo "✓ 官方 SUSFS $SUSFS_BRANCH@$SUSFS_COMMIT 已检出并应用"
+          echo "✓ SUSFS $SUSFS_COMMIT 已检出并应用（钉定版本）"
           
       - name: 兼容 SukiSU SUSFS_INLINE 的可选 preinit 接口
         if: ${{ (github.event.inputs.ksu_type) == 'sukisu' && (inputs.susfs_enable) }}
