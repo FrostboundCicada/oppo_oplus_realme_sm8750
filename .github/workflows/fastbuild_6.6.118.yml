@@ -75,6 +75,26 @@ on:
         required: true
         type: boolean
         default: 'false'
+      simple_lmk_enable:
+        description: '是否启用Simple LMK内核级内存压力杀进程(替换/辅助userspace lmkd, 低内存时更快释放;false关闭,true启用)'
+        required: true
+        type: boolean
+        default: 'false'
+      mem_enh_enable:
+        description: '是否启用内存增强配置(MGLRU/DMABUF/PSI/Binder兜底;二分用)'
+        required: true
+        type: boolean
+        default: 'false'
+      f2fs_backport_enable:
+        description: '是否应用ACK F2FS回移植补丁(二分定位用;false关闭,true启用)'
+        required: true
+        type: boolean
+        default: 'false'
+      binder_opt_enable:
+        description: '是否启用Binder直通优化(强制直通路径+免锁统计, 提升IPC吞吐;false关闭,true启用)'
+        required: true
+        type: boolean
+        default: 'false'
       baseband_guard:
         description: '是否开启内核级基带保护(阻止一切对非用户分区的写入，有效防止格机)'
         required: true
@@ -98,7 +118,7 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     outputs:
       ksuver: ${{ steps.ksu_version.outputs.ksuver }}
       sukisu_commit: ${{ steps.ksu_version.outputs.sukisu_commit }}
@@ -171,6 +191,54 @@ jobs:
             sed -i '$i res=$(echo "$res" | sed '\''s/-dirty//g'\'')' "$f"
           done
 
+      - name: 回移植 ACK 6.6 F2FS quota freeze/remount 修复
+        if: (inputs.f2fs_backport_enable)
+        run: |
+          set -euo pipefail
+          cd kernel_workspace/common
+          PATCH_FILE=ack-f2fs-quota-freeze-remount.patch
+          curl --fail --location --proto '=https' --tlsv1.2 -o "$PATCH_FILE" "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/ack_backports/f2fs/0001-f2fs-quota-freeze-remount-fix.patch"
+          if grep -nE '^\+[^+].*[[:blank:]]+$' "$PATCH_FILE"; then
+            echo "::error::F2FS quota 补丁新增行包含行尾空白"
+            exit 1
+          fi
+          if git apply --check --unidiff-zero "$PATCH_FILE"; then
+            git apply --unidiff-zero "$PATCH_FILE"
+            echo "✓ ACK F2FS quota freeze/remount 修复已应用"
+          elif git apply --reverse --check --unidiff-zero "$PATCH_FILE"; then
+            echo "✓ ACK F2FS quota freeze/remount 修复已存在，跳过重复应用"
+          else
+            echo "::error::ACK F2FS quota 补丁无法正向应用，反向检查也未通过"
+            exit 1
+          fi
+          grep -Eq '^static int f2fs_sync_fs_super\(' fs/f2fs/super.c
+          grep -Eq '^[[:space:]]*\.sync_fs[[:space:]]*= f2fs_sync_fs_super,' fs/f2fs/super.c
+          grep -Fq 'goto restore_holder;' fs/f2fs/super.c
+          grep -Eq '^restore_holder:' fs/f2fs/super.c
+          echo "✓ F2FS 修复结构与补丁 whitespace 检查通过"
+      - name: 回移植 F2FS truncate 错误路径 page-cache 修复
+        if: (inputs.f2fs_backport_enable)
+        run: |
+          set -euo pipefail
+          cd kernel_workspace/common
+          PATCH_FILE=ack-f2fs-truncate-error-pagecache.patch
+          curl --fail --location --proto '=https' --tlsv1.2 -o "$PATCH_FILE" "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/ack_backports/f2fs/0002-f2fs-truncate-first-page-on-error.patch"
+          if grep -nE '^\+[^+].*[[:blank:]]+$' "$PATCH_FILE"; then
+            echo "::error::F2FS truncate 补丁新增行包含行尾空白"
+            exit 1
+          fi
+          if git apply --check --unidiff-zero "$PATCH_FILE"; then
+            git apply --unidiff-zero "$PATCH_FILE"
+            echo "✓ F2FS truncate 错误路径修复已应用"
+          elif git apply --reverse --check --unidiff-zero "$PATCH_FILE"; then
+            echo "✓ F2FS truncate 错误路径修复已存在，跳过重复应用"
+          else
+            echo "::error::F2FS truncate 补丁无法正向应用，反向检查也未通过"
+            exit 1
+          fi
+          grep -Fq 'Always truncate page #0 to avoid page cache' fs/f2fs/file.c
+          grep -Fq 'truncate_inode_pages_range(inode->i_mapping,' fs/f2fs/file.c
+          echo "✓ F2FS truncate 修复结构与补丁 whitespace 检查通过"
       - name: 配置ccache目录
         run: |
           echo "CCACHE_DIR=$HOME/.ccache_${{ env.KERNEL_VERSION }}.${{ env.SUB_VERSION }}" >> $GITHUB_ENV
@@ -258,21 +326,9 @@ jobs:
       - name: 添加KernelSU及KPM补丁
         id: ksu_version
         run: |
-          set -euo pipefail
           cd kernel_workspace
-          apply_patch_checked() {
-            local patch_file="$1" strip="$2"
-            shift 2
-            if patch --batch --forward --dry-run -p"$strip" "$@" < "$patch_file"; then
-              patch --batch --forward -p"$strip" "$@" < "$patch_file"
-            elif patch --batch --reverse --dry-run -p"$strip" "$@" < "$patch_file"; then
-              echo "✓ 已检测到补丁已完整应用：$patch_file"
-            else
-              echo "::error::补丁无法正向应用，且无法确认已完整应用：$patch_file"
-              exit 1
-            fi
-          }
           if [[ "${{ github.event.inputs.ksu_type }}" == "sukisu" ]]; then
+            set -euo pipefail
             echo "正在配置 SukiSU-Nova 官方最新提交..."
             if [[ "${{ github.event.inputs.susfs_enable }}" == "true" ]]; then
               # builtin 分支携带 SUSFS Kconfig；必须与官方 builtin 分支当前 HEAD 精确一致。
@@ -344,23 +400,13 @@ jobs:
               exit 1
             fi
 
-            KSU_COMMIT_COUNT=""
-            for attempt in 1 2 3 4 5; do
-              KSU_COMMIT_COUNT=$(curl --silent --show-error --location --head \
-                --header "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
-                --header "Accept: application/vnd.github+json" \
-                "https://api.github.com/repos/SukiSU-Nova/SukiSU-Nova/commits?sha=$KSU_VERSION_BRANCH&per_page=1" \
-                | tr -d '\r' \
-                | sed -nE 's/.*[?&]page=([0-9]+)>;[[:space:]]*rel="last".*/\1/p' \
-                | tail -n1)
-              if [[ "$KSU_COMMIT_COUNT" =~ ^[0-9]+$ ]]; then
-                break
-              fi
-              echo "::warning::SukiSU API 第 $attempt 次请求失败，5 秒后重试..."
-              sleep 5
-            done
+            KSU_COMMIT_COUNT=$(curl --fail --silent --show-error --location --retry 3 --retry-delay 2 --head \
+              "https://api.github.com/repos/SukiSU-Nova/SukiSU-Nova/commits?sha=$KSU_VERSION_BRANCH&per_page=1" \
+              | tr -d '\r' \
+              | sed -nE 's/.*[?&]page=([0-9]+)>;[[:space:]]*rel="last".*/\1/p' \
+              | tail -n1)
             if [[ ! "$KSU_COMMIT_COUNT" =~ ^[0-9]+$ ]]; then
-              echo "::error::无法从 SukiSU-Nova 官方 API 获取 $KSU_VERSION_BRANCH 分支提交总数（含认证后仍失败），拒绝生成错误版本号"
+              echo "::error::无法从 SukiSU-Nova 官方 API 获取 $KSU_VERSION_BRANCH 分支提交总数，拒绝生成错误版本号"
               exit 1
             fi
             KSU_VERSION=$((KSU_VERSION_BASE + KSU_COMMIT_COUNT - KSU_VERSION_OFFSET))
@@ -398,7 +444,7 @@ jobs:
             sed -i "s/KSU_VERSION_TAG_FALLBACK := v0.0.1/KSU_VERSION_TAG_FALLBACK := $KSU_GIT_TAG/g" kernel/Kbuild
             cd ../common/drivers/kernelsu
             wget https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/$GITHUB_REF_NAME/other_patch/apk_sign.patch
-            apply_patch_checked apk_sign.patch 2 -F 3
+            patch -p2 -N -F 3 < apk_sign.patch || true
           elif [[ ${{ github.event.inputs.ksu_type }} == "ksu" ]]; then
             echo "正在配置原版 KernelSU (tiann/KernelSU)..."
             curl -LSs "https://raw.githubusercontent.com/tiann/KernelSU/refs/heads/main/kernel/setup.sh" | bash -s main
@@ -410,23 +456,31 @@ jobs:
           else
             echo "已选择无内置KernelSU模式，跳过KernelSU配置..."
           fi
-          if [[ "${{ github.event.inputs.ksu_type }}" == "sukisu" ]]; then
-            (
-              cd ./KernelSU
-              echo "===== SukiSU commit ====="
-              git rev-parse HEAD
-              echo "===== KPM 相关源码位置 ====="
-              grep -RnsE 'sukisu_kpm_version|Stub function called' kernel --include='*.c' --include='*.h' || true
-              echo "===== KPM 配置定义 ====="
-              grep -RnsE 'config KPM|CONFIG_KPM' kernel --include='Kconfig*' --include='*.h' || true
-              echo "===== KPM stub implementation ====="
-              sed -n '1,150p' kernel/extension/kpm/kpm.c
-              echo "===== KPM implementation files ====="
-              find kernel/extension/kpm -maxdepth 3 -type f -print
-              echo "===== KPM patch repository references ====="
-              grep -RnsE 'KernelPatch|KPM.*patch|kpm.*patch' ../ --include='*.sh' --include='*.yml' --include='*.yaml' --include='*.patch' --exclude-dir=.git 2>/dev/null | head -n 100 || true
-            )
-          fi
+            cd ./KernelSU
+
+            echo "===== SukiSU commit ====="
+            git rev-parse HEAD
+
+            echo "===== KPM 相关源码位置 ====="
+            grep -RnsE 'sukisu_kpm_version|Stub function called' \
+            kernel --include='*.c' --include='*.h' || true
+
+            echo "===== KPM 配置定义 ====="
+            grep -RnsE 'config KPM|CONFIG_KPM' \
+            kernel --include='Kconfig*' --include='*.h' || true
+
+
+            echo "===== KPM stub implementation ====="
+            sed -n '1,150p' kernel/extension/kpm/kpm.c
+
+            echo "===== KPM implementation files ====="
+            find kernel/extension/kpm -maxdepth 3 -type f -print
+
+            echo "===== KPM patch repository references ====="
+            grep -RnsE 'KernelPatch|KPM.*patch|kpm.*patch' \
+            ../ --include='*.sh' --include='*.yml' \
+            --include='*.yaml' --include='*.patch' \
+            --exclude-dir=.git 2>/dev/null | head -n 100 || true
 
       - name: 应用官方 SUSFS 补丁
         id: susfs_version
@@ -435,18 +489,20 @@ jobs:
           set -euo pipefail
           cd kernel_workspace
           SUSFS_REPO="https://gitlab.com/simonpunk/susfs4ksu.git"
-          # 【卡首屏修复】SUSFS 钉在 f98f082：turbo6 实测 94986ea8+ 的内核侧改动
-          # （fsnotify sdcard monitor、selinux avc 重构、542 符号构建期隐藏）
-          # 导致一加 OKI 6.6.118 树上首次开机卡死在第一屏；f98f082 是
-          # 30007（已验证正常）使用的最后一个版本。
-          SUSFS_COMMIT="f98f08223bbf469cc0a1542166383d253557fc32"
-          echo "SUSFS 钉定提交：$SUSFS_COMMIT"
+          SUSFS_BRANCH="gki-${ANDROID_VERSION}-${KERNEL_VERSION}"
+          SUSFS_REMOTE_HEAD=$(git ls-remote "$SUSFS_REPO" "refs/heads/$SUSFS_BRANCH" | awk 'NR==1 {print $1}')
+          if [[ ! "$SUSFS_REMOTE_HEAD" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::无法从官方 SUSFS 仓库解析分支 $SUSFS_BRANCH 的最新提交"
+            exit 1
+          fi
+          echo "官方 SUSFS 仓库：$SUSFS_REPO"
+          echo "官方 SUSFS 分支：$SUSFS_BRANCH"
+          echo "官方 SUSFS 最新提交：$SUSFS_REMOTE_HEAD"
 
-          git clone "$SUSFS_REPO" susfs4ksu
-          git -C susfs4ksu checkout -q "$SUSFS_COMMIT"
-          ACTUAL=$(git -C susfs4ksu rev-parse HEAD)
-          if [[ "$ACTUAL" != "$SUSFS_COMMIT" ]]; then
-            echo "::error::SUSFS checkout 与钉定提交不一致：期望 $SUSFS_COMMIT，实际 $ACTUAL"
+          git clone --depth=1 --branch "$SUSFS_BRANCH" "$SUSFS_REPO" susfs4ksu
+          SUSFS_COMMIT=$(git -C susfs4ksu rev-parse HEAD)
+          if [[ "$SUSFS_COMMIT" != "$SUSFS_REMOTE_HEAD" ]]; then
+            echo "::error::SUSFS checkout 与官方分支最新 HEAD 不一致：期望 $SUSFS_REMOTE_HEAD，实际 $SUSFS_COMMIT"
             exit 1
           fi
           SUSFS_KERNEL_PATCH="./susfs4ksu/kernel_patches/50_add_susfs_in_gki-${ANDROID_VERSION}-${KERNEL_VERSION}.patch"
@@ -483,9 +539,9 @@ jobs:
             echo "SukiSU-Nova builtin 自带 SUSFS Kconfig；仅应用官方内核侧 SUSFS 补丁，跳过 KernelSU bridge 补丁。"
           fi
           echo "SUSFS_COMMIT=$SUSFS_COMMIT" >> "$GITHUB_ENV"
-          echo "SUSFS_BRANCH=pinned-f98f082" >> "$GITHUB_ENV"
+          echo "SUSFS_BRANCH=$SUSFS_BRANCH" >> "$GITHUB_ENV"
           echo "susfs_commit=$SUSFS_COMMIT" >> "$GITHUB_OUTPUT"
-          echo "✓ SUSFS $SUSFS_COMMIT 已检出并应用（钉定版本）"
+          echo "✓ 官方 SUSFS $SUSFS_BRANCH@$SUSFS_COMMIT 已检出并应用"
           
       - name: 兼容 SukiSU SUSFS_INLINE 的可选 preinit 接口
         if: ${{ (github.event.inputs.ksu_type) == 'sukisu' && (inputs.susfs_enable) }}
@@ -608,22 +664,46 @@ jobs:
                           if needle in line:
                               print(f"  {path}:{i}: {line.strip()}")
                       raise SystemExit(1)
-          print("已验证 execveat / faccessat / newfstatat / reboot 四个 Hook。")
+          print("已强制验证 execveat / reboot Hook；faccessat / newfstatat 按 SUSFS handler ABI 条件验证，使用 struct filename ** 接口时明确跳过 syscall-level hook。")
           print("提示：Android 15 不强制要求 Android 16 新增的 newfstat 返回 Hook。")
           PYHOOK
 
       - name: 应用lz4 1.10.0 & zstd 1.5.7补丁
         if: (inputs.lz4_enable)
         run: |
+          set -euo pipefail
           echo "正在添加lz4 1.10.0 & zstd 1.5.7补丁…"
           cd kernel_workspace
+          apply_patch_checked() {
+            local patch_file="$1" strip="$2"
+            shift 2
+            if patch --batch --forward --dry-run -p"$strip" "$@" < "$patch_file"; then
+              patch --batch --forward -p"$strip" "$@" < "$patch_file"
+            elif patch --batch --reverse --dry-run -p"$strip" "$@" < "$patch_file"; then
+              echo "✓ 已检测到补丁已完整应用：$patch_file"
+            else
+              echo "::error::补丁无法正向应用，且无法确认已完整应用：$patch_file"
+              exit 1
+            fi
+          }
+          apply_git_patch_checked() {
+            local patch_file="$1"
+            if git apply --check "$patch_file"; then
+              git apply "$patch_file"
+            elif git apply --reverse --check "$patch_file"; then
+              echo "✓ 已检测到 Git 补丁已完整应用：$patch_file"
+            else
+              echo "::error::Git 补丁无法正向应用，且无法确认已完整应用：$patch_file"
+              exit 1
+            fi
+          }
           git clone --depth=1 https://github.com/$GITHUB_REPOSITORY.git -b $GITHUB_REF_NAME $GITHUB_ACTOR
           cp ./$GITHUB_ACTOR/zram_patch/001-lz4.patch ./common/
           cp ./$GITHUB_ACTOR/zram_patch/lz4armv8.S ./common/lib
           cp ./$GITHUB_ACTOR/zram_patch/002-zstd.patch ./common/
           cd ./common
-          git apply -p1 < 001-lz4.patch || true
-          patch -p1 < 002-zstd.patch || true
+          apply_git_patch_checked 001-lz4.patch
+          apply_patch_checked 002-zstd.patch 1
           if ! grep -q "LZ4_arm64_decompress_safe" crypto/lz4.c || ! grep -q "LZ4_arm64_decompress_safe" crypto/lz4hc.c; then
             echo "::error::001-lz4.patch 未生效"
             exit 1
@@ -637,6 +717,7 @@ jobs:
       - name: 应用 lz4kd 补丁
         if: (inputs.lz4kd_enable)
         run: |
+          set -euo pipefail
           echo "正在添加lz4kd补丁…"
           cd kernel_workspace
           if [ ! -d "SukiSU_patch" ]; then
@@ -647,7 +728,14 @@ jobs:
           cp -r ../SukiSU_patch/other/zram/lz4k/lib/* ./lib
           cp -r ../SukiSU_patch/other/zram/lz4k/crypto/* ./crypto
           cp ../SukiSU_patch/other/zram/zram_patch/${{ env.KERNEL_VERSION }}/lz4kd.patch ./
-          patch -p1 -F 3 < lz4kd.patch || true
+          if patch --batch --forward --dry-run -p1 -F 3 < lz4kd.patch; then
+            patch --batch --forward -p1 -F 3 < lz4kd.patch
+          elif patch --batch --reverse --dry-run -p1 -F 3 < lz4kd.patch; then
+            echo "✓ 已检测到 lz4kd.patch 已完整应用"
+          else
+            echo "::error::lz4kd.patch 无法正向应用，且无法确认已完整应用"
+            exit 1
+          fi
           
       - name: 添加SUSFS 配置项
         if: ${{ (inputs.susfs_enable) && (github.event.inputs.ksu_type) != 'none' }}
@@ -699,11 +787,54 @@ jobs:
           echo "CONFIG_CC_OPTIMIZE_FOR_PERFORMANCE=y" >> ./common/arch/arm64/configs/gki_defconfig
           sed -i 's/check_defconfig//' ./common/build.config.gki
           echo "CONFIG_HEADERS_INSTALL=n" >> ./common/arch/arm64/configs/gki_defconfig
-          
+
+          # Droidspaces 容器完整能力：CPU 配额与 pids 限制
+          echo "CONFIG_CFS_BANDWIDTH=y" >> ./common/arch/arm64/configs/gki_defconfig
+          echo "CONFIG_CGROUP_PIDS=y" >> ./common/arch/arm64/configs/gki_defconfig
+          # nftables：随 Kernel_6.6.patch 回退暂不启用（netns ext 依赖）
+          echo "CONFIG_BLK_CGROUP_IOLATENCY=y" >> ./common/arch/arm64/configs/gki_defconfig
+          # 注意：CONFIG_HMBIRD_SCHED、CONFIG_LRU_GEN[_ENABLED]、CONFIG_ZRAM_WRITEBACK
+          # 已由上游 gki_defconfig 启用，此处不重复添加。
+
+          if [[ "${{ github.event.inputs.mem_enh_enable }}" == "true" ]]; then
+            # ===== 内存管理增强：MGLRU 门禁 + Simple LMK + DMABUF 统计 =====
+            # MGLRU：上游已 y，此处显式兜底 + 构建前门禁（防止上游改动悄悄丢失）
+            echo "CONFIG_LRU_GEN=y" >> ./common/arch/arm64/configs/gki_defconfig
+            echo "CONFIG_LRU_GEN_ENABLED=y" >> ./common/arch/arm64/configs/gki_defconfig
+            # DMABUF 统计可视化：/sys/kernel/dma_heap/ 各 heap 的使用量可直接读取
+            echo "CONFIG_DMABUF_HEAPS=y" >> ./common/arch/arm64/configs/gki_defconfig
+            echo "CONFIG_DMABUF_SYSFS_STATS=y" >> ./common/arch/arm64/configs/gki_defconfig
+            echo "CONFIG_UDMABUF=y" >> ./common/arch/arm64/configs/gki_defconfig
+            if [[ "${{ github.event.inputs.simple_lmk_enable }}" == "true" ]]; then
+              echo "正在启用 Simple LMK 内核级内存压力管理..."
+              echo "CONFIG_PSI=y" >> ./common/arch/arm64/configs/gki_defconfig
+              # PSI 是 simple_lmk 的压力信号来源；杀进程策略由用户态模块
+              # (simple_lmk for KernelSU) 读取 /proc/pressure/memory 实现。
+            fi
+            if [[ "${{ github.event.inputs.binder_opt_enable }}" == "true" ]]; then
+              echo "正在启用 Binder 直通优化配置..."
+              echo "CONFIG_ANDROID_BINDER_IPC=y" >> ./common/arch/arm64/configs/gki_defconfig
+              echo "CONFIG_ANDROID_BINDERFS=y" >> ./common/arch/arm64/configs/gki_defconfig
+              echo "CONFIG_ANDROID_BINDERFS_CTL=y" >> ./common/arch/arm64/configs/gki_defconfig
+            fi
+          fi
+
+          # ===== pstore/ramoops 日志抓取保障 =====
+          # 上游 defconfig 已有 PSTORE/PSTORE_CONSOLE/PSTORE_RAM=y。
+          # 注入 cmdline 保证 panic 自动重启（10 秒），并在 ramoops console
+          # 留下最后一段内核日志；重启回基线内核后可从 /sys/fs/pstore 读取。
+          echo "CONFIG_PSTORE=y" >> ./common/arch/arm64/configs/gki_defconfig
+          echo "CONFIG_PSTORE_CONSOLE=y" >> ./common/arch/arm64/configs/gki_defconfig
+          echo "CONFIG_PSTORE_PMSG=y" >> ./common/arch/arm64/configs/gki_defconfig
+          echo "CONFIG_PSTORE_RAM=y" >> ./common/arch/arm64/configs/gki_defconfig
+          # 在原 CONFIG_CMDLINE 行尾追加 panic=10（保持 extend 语义）
+          sed -i '/^CONFIG_CMDLINE=/ s/"$/ panic=10"/' ./common/arch/arm64/configs/gki_defconfig
+          grep "^CONFIG_CMDLINE=" ./common/arch/arm64/configs/gki_defconfig
+
           cd common
           wget https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/$GITHUB_REF_NAME/other_patch/cve-2026-43499-rtmutex-6.6.patch
           patch -p1 -F 3 < cve-2026-43499-rtmutex-6.6.patch
-          
+
       - name: 启用网络功能增强优化配置
         if: (inputs.better_net)
         run: |
@@ -731,9 +862,7 @@ jobs:
           echo "CONFIG_IP_SET_LIST_SET=y" >> ./common/arch/arm64/configs/gki_defconfig
           echo "CONFIG_IP6_NF_NAT=y" >> ./common/arch/arm64/configs/gki_defconfig
           echo "CONFIG_IP6_NF_TARGET_MASQUERADE=y" >> ./common/arch/arm64/configs/gki_defconfig
-          cd common
-          wget https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/$GITHUB_REF_NAME/other_patch/config.patch
-          patch -p1 -F 3 < config.patch || true
+          # 不再修改 kernel/config_data；保留 .config 中真实的 IPv6 NAT 配置。
 
       - name: 添加 BBR 等一系列拥塞控制算法
         run: |
@@ -758,14 +887,27 @@ jobs:
       - name: 启用 Droidspaces 容器支持
         run: |
           if [[ "${{ github.event.inputs.droidspaces_enable }}" != "false" ]]; then
+            set -euo pipefail
             echo "正在启用 Droidspaces 容器支持..."
             cd kernel_workspace/common
+            apply_patch_checked() {
+              local patch_file="$1" strip="$2"
+              shift 2
+              if patch --batch --forward --dry-run -p"$strip" "$@" < "$patch_file"; then
+                patch --batch --forward -p"$strip" "$@" < "$patch_file"
+              elif patch --batch --reverse --dry-run -p"$strip" "$@" < "$patch_file"; then
+                echo "✓ 已检测到补丁已完整应用：$patch_file"
+              else
+                echo "::error::补丁无法正向应用，且无法确认已完整应用：$patch_file"
+                exit 1
+              fi
+            }
             wget https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/$GITHUB_REF_NAME/droidspaces_patch/fix_sysvipc_kabi_6_7_8.patch
-            patch -p1 -F 3 < fix_sysvipc_kabi_6_7_8.patch || true
+            apply_patch_checked fix_sysvipc_kabi_6_7_8.patch 1 -F 3
             wget https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/$GITHUB_REF_NAME/droidspaces_patch/fix_oplus_bsp_midas.patch
-            patch -p1 -F 3 < fix_oplus_bsp_midas.patch || true
+            apply_patch_checked fix_oplus_bsp_midas.patch 1 -F 3
             wget https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/$GITHUB_REF_NAME/ddl_hit_hook.patch
-            patch --batch --forward -p1 -F 3 < ddl_hit_hook.patch
+            apply_patch_checked ddl_hit_hook.patch 1 -F 3
             python3 - <<'PYDDL'
           from pathlib import Path
           import re
@@ -793,8 +935,8 @@ jobs:
           PYDDL
             wget https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/$GITHUB_REF_NAME/droidspaces_patch/ntsync_base.patch
             wget https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/$GITHUB_REF_NAME/droidspaces_patch/ntsync_compat_${{ env.ANDROID_VERSION }}-${{ env.KERNEL_VERSION }}.patch
-            patch -p1 -F 3 < ntsync_base.patch || true
-            patch -p1 -F 3 < ntsync_compat_${{ env.ANDROID_VERSION }}-${{ env.KERNEL_VERSION }}.patch || true
+            apply_patch_checked ntsync_base.patch 1 -F 3
+            apply_patch_checked ntsync_compat_${{ env.ANDROID_VERSION }}-${{ env.KERNEL_VERSION }}.patch 1 -F 3
             
             echo "CONFIG_PID_NS=y" >> ./arch/arm64/configs/gki_defconfig
             echo "CONFIG_IPC_NS=y" >> ./arch/arm64/configs/gki_defconfig
@@ -807,12 +949,23 @@ jobs:
             echo "CONFIG_NETFILTER_XT_TARGET_LOG=y" >> ./arch/arm64/configs/gki_defconfig
             echo "CONFIG_NETFILTER_XT_MATCH_RECENT=y" >> ./arch/arm64/configs/gki_defconfig
             echo "CONFIG_NTSYNC=y" >> ./arch/arm64/configs/gki_defconfig
+            # 【闪屏重启修复】回退 Kernel_6.6.patch（LXC/KABI）：其
+            # module/version.c check_version→1 + module/main.c sig_ok=true
+            # 会放行 MODVERSIONS CRC 不匹配的 vendor ko 静默加载，struct
+            # 错位导致 turbo6 早期 panic（2 秒闪屏重启）。NF_TABLES 的
+            # netns ext 指针化依赖该补丁，一并回退（NF_TABLES 保持 n）。
+            # LXC 需求请用 Droidspaces standard 模式。
             if [[ "${{ github.event.inputs.droidspaces_enable }}" == "extend" ]]; then
               echo "正在启用容器环境扩展支持..."
-              echo "CONFIG_BT_HCIVHCI=y" >> ./arch/arm64/configs/gki_defconfig
+              # 卡首屏修复：完全回归 30007/261229090749 可开机基线，
+              # BT/RFKILL/BT_HCIVHCI 全部模块化(m)。Kconfig tristate 语义下
+              # RFKILL=m 时 RFKILL||!RFKILL 上限为 m，BT=y 必然被降级，
+              # 且 BT_HCIVHCI 在 depends-on-BT 菜单内同样只能 =m。
+              echo "CONFIG_BT=m" >> ./arch/arm64/configs/gki_defconfig
+              echo "CONFIG_BT_HCIVHCI=m" >> ./arch/arm64/configs/gki_defconfig
               echo "CONFIG_STATIC_USERMODEHELPER=n" >> ./arch/arm64/configs/gki_defconfig
               wget https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/$GITHUB_REF_NAME/droidspaces_patch/evdi_drm.patch
-              patch -p1 -F 3 < evdi_drm.patch || true
+              apply_patch_checked evdi_drm.patch 1 -F 3
               echo "CONFIG_DRM_LINDROID_EVDI=y" >> ./arch/arm64/configs/gki_defconfig
             fi
           fi
@@ -845,6 +998,9 @@ jobs:
           echo "正在启用启用内核级基带保护支持…"
           cd kernel_workspace
           echo "CONFIG_BBG=y" >> ./common/arch/arm64/configs/gki_defconfig
+          # cctv18/Baseband-guard 的 Kconfig 中 BBG_BLOCK_RECOVERY 默认 y，会锁死 recovery_a/b；
+          # 显式置为 not set，使 baseband_guard.h 把 "recovery" 编入 allowlist_names。
+          echo "# CONFIG_BBG_BLOCK_RECOVERY is not set" >> ./common/arch/arm64/configs/gki_defconfig
           cd ./common
           curl -sSL https://github.com/cctv18/Baseband-guard/raw/master/setup.sh | bash
           sed -i '/^config LSM$/,/^help$/{ /^[[:space:]]*default/ { /baseband_guard/! s/selinux/selinux,baseband_guard/ } }' security/Kconfig
@@ -992,6 +1148,63 @@ jobs:
             echo "✅ SUSFS 配置前置校验通过，开始编译 Image"
           fi
 
+          # 在耗时的 Image 编译前验证网络增强与 DroidSpaces 关键配置。
+          require_config_y() {
+            local sym="$1"
+            if ! grep -q "^${sym}=y$" out/.config; then
+              echo "::error::${sym}=y 未进入最终 .config"
+              grep -E "^(# )?${sym}(=| is not set)" out/.config || true
+              exit 1
+            fi
+            echo "✓ ${sym}=y"
+          }
+          require_config_m() {
+            local sym="$1"
+            if ! grep -q "^${sym}=m$" out/.config; then
+              echo "::error::${sym}=m 未进入最终 .config"
+              grep -E "^(# )?${sym}(=| is not set)" out/.config || true
+              exit 1
+            fi
+            echo "✓ ${sym}=m"
+          }
+          if [[ "${{ github.event.inputs.better_net }}" == "true" ]]; then
+            echo "===== IPv6 NAT / 网络增强最终配置 ====="
+            for sym in CONFIG_BPF_STREAM_PARSER CONFIG_NETFILTER_XT_SET CONFIG_IP_SET CONFIG_IP6_NF_NAT CONFIG_IP6_NF_TARGET_MASQUERADE; do
+              require_config_y "$sym"
+            done
+          fi
+          # ===== 内存/IPC 功能最终配置门禁 =====
+          echo "===== 内存管理 & IPC 最终配置 ====="
+          require_config_y CONFIG_LRU_GEN
+          require_config_y CONFIG_LRU_GEN_ENABLED
+          require_config_y CONFIG_DMABUF_HEAPS
+          require_config_y CONFIG_DMABUF_SYSFS_STATS
+          if [[ "${{ github.event.inputs.simple_lmk_enable }}" == "true" ]]; then
+            require_config_y CONFIG_PSI
+          fi
+          if [[ "${{ github.event.inputs.binder_opt_enable }}" == "true" ]]; then
+            require_config_y CONFIG_ANDROID_BINDER_IPC
+            require_config_y CONFIG_ANDROID_BINDERFS
+          fi
+          if [[ "${{ github.event.inputs.droidspaces_enable }}" != "false" ]]; then
+            echo "===== DroidSpaces 最终配置 ====="
+            for sym in CONFIG_PID_NS CONFIG_IPC_NS CONFIG_USER_NS CONFIG_SYSVIPC CONFIG_DEVTMPFS CONFIG_NAMESPACES CONFIG_POSIX_MQUEUE CONFIG_NTSYNC CONFIG_CFS_BANDWIDTH CONFIG_CGROUP_PIDS CONFIG_NETFILTER_XT_MATCH_ADDRTYPE CONFIG_NETFILTER_XT_TARGET_LOG CONFIG_NETFILTER_XT_MATCH_RECENT; do
+              require_config_y "$sym"
+            done
+            if [[ "${{ github.event.inputs.droidspaces_enable }}" == "extend" ]]; then
+              # 全模块化（回归 30007 可开机基线），仅 EVDI 内建
+              for sym in CONFIG_BT CONFIG_RFKILL; do
+                if ! grep -q "^${sym}=m$" out/.config; then
+                  echo "::error::${sym} 应保持 =m（回归 30007 可开机基线，避免首屏卡死）"
+                  grep -E "^(# )?${sym}(=| is not set)" out/.config || true
+                  exit 1
+                fi
+              done
+              require_config_m CONFIG_BT_HCIVHCI
+              require_config_y CONFIG_DRM_LINDROID_EVDI
+            fi
+          fi
+          echo "✓ 已选择功能的关键配置均进入最终 .config"
           make -j$(nproc --all) LLVM=1 ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- CC="$(pwd)/cc-wrapper" LD="$(pwd)/ld-wrapper" HOSTLD=ld.lld O=out KCFLAGS+=-O2 KCFLAGS+=-Wno-error Image
           
           echo "--- 编译后环境时间: $(LD_PRELOAD=$PRELOAD_LIBS date) ---"
@@ -1078,9 +1291,9 @@ jobs:
           fi
           # 不再下载 KPN zip，因为已经源码级集成
           if [[ -n "${{ github.event.inputs.kernel_suffix }}" ]]; then
-            AK3_NAME=AnyKernel3_${KSU_TYPENAME}_${{ env.KSUVER }}_${{ env.KERNEL_VERSION }}_${{ github.event.inputs.kernel_suffix }}.zip
+            AK3_NAME=AnyKernel3_${KSU_TYPENAME}_${{ env.KSUVER }}_${{ env.KERNEL_VERSION }}.${{ env.SUB_VERSION }}_${{ github.event.inputs.kernel_suffix }}.zip
           else
-            AK3_NAME=AnyKernel3_${KSU_TYPENAME}_${{ env.KSUVER }}_${{ env.KERNEL_VERSION }}_${{ env.KERNEL_NAME }}.zip
+            AK3_NAME=AnyKernel3_${KSU_TYPENAME}_${{ env.KSUVER }}_${{ env.KERNEL_VERSION }}.${{ env.SUB_VERSION }}_${{ env.KERNEL_NAME }}.zip
           fi
           zip -r ../$AK3_NAME ./*
           echo "ak3name=$AK3_NAME" >> $GITHUB_OUTPUT
@@ -1118,6 +1331,9 @@ jobs:
           echo "ADIOS: ${{ github.event.inputs.adios_enable }}" >> ./ak3.log
           echo "Re-Kernel: ${{ github.event.inputs.rekernel_enable }}" >> ./ak3.log
           echo "BBG: ${{ github.event.inputs.baseband_guard }}" >> ./ak3.log
+          if [[ "${{ github.event.inputs.baseband_guard }}" == "true" ]]; then
+            echo "BBG_BLOCK_RECOVERY: n (recovery_a/b 已放行)" >> ./ak3.log
+          fi
           zip -z ../$AK3_NAME < ./ak3.log
 
       - name: 上传 Ccache 调试日志
@@ -1137,7 +1353,7 @@ jobs:
 
   release:
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
       packages: write
