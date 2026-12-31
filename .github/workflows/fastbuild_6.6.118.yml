@@ -902,12 +902,12 @@ jobs:
             apply_patch_checked Kernel_6.6.patch 1 -F 3
             if [[ "${{ github.event.inputs.droidspaces_enable }}" == "extend" ]]; then
               echo "正在启用容器环境扩展支持..."
-              # 卡首屏修复（对比 261229090749 基线）：rfkill 回归模块化(m)，
-              # 与 ColorOS vendor rfkill 时序一致；BT=y 保留以满足 BT_HCIVHCI=y
-              # 的 Kconfig 硬依赖（drivers/bluetooth 菜单 depends on BT）。
-              echo "CONFIG_RFKILL=m" >> ./arch/arm64/configs/gki_defconfig
-              echo "CONFIG_BT=y" >> ./arch/arm64/configs/gki_defconfig
-              echo "CONFIG_BT_HCIVHCI=y" >> ./arch/arm64/configs/gki_defconfig
+              # 卡首屏修复：完全回归 30007/261229090749 可开机基线，
+              # BT/RFKILL/BT_HCIVHCI 全部模块化(m)。Kconfig tristate 语义下
+              # RFKILL=m 时 RFKILL||!RFKILL 上限为 m，BT=y 必然被降级，
+              # 且 BT_HCIVHCI 在 depends-on-BT 菜单内同样只能 =m。
+              echo "CONFIG_BT=m" >> ./arch/arm64/configs/gki_defconfig
+              echo "CONFIG_BT_HCIVHCI=m" >> ./arch/arm64/configs/gki_defconfig
               echo "CONFIG_STATIC_USERMODEHELPER=n" >> ./arch/arm64/configs/gki_defconfig
               wget https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/$GITHUB_REF_NAME/droidspaces_patch/evdi_drm.patch
               apply_patch_checked evdi_drm.patch 1 -F 3
@@ -1103,6 +1103,15 @@ jobs:
             fi
             echo "✓ ${sym}=y"
           }
+          require_config_m() {
+            local sym="$1"
+            if ! grep -q "^${sym}=m$" out/.config; then
+              echo "::error::${sym}=m 未进入最终 .config"
+              grep -E "^(# )?${sym}(=| is not set)" out/.config || true
+              exit 1
+            fi
+            echo "✓ ${sym}=m"
+          }
           if [[ "${{ github.event.inputs.better_net }}" == "true" ]]; then
             echo "===== IPv6 NAT / 网络增强最终配置 ====="
             for sym in CONFIG_BPF_STREAM_PARSER CONFIG_NETFILTER_XT_SET CONFIG_IP_SET CONFIG_IP6_NF_NAT CONFIG_IP6_NF_TARGET_MASQUERADE; do
@@ -1115,14 +1124,15 @@ jobs:
               require_config_y "$sym"
             done
             if [[ "${{ github.event.inputs.droidspaces_enable }}" == "extend" ]]; then
-              # rfkill 模块化（回归 261229090749 基线）；BT=y + VHCI=y 保留
-              if ! grep -q "^CONFIG_RFKILL=m$" out/.config; then
-                echo "::error::CONFIG_RFKILL 应保持 =m（模块化，回归 261229090749 开机基线）"
-                grep -E "^(# )?CONFIG_RFKILL(=| is not set)" out/.config || true
-                exit 1
-              fi
-              require_config_y CONFIG_BT
-              require_config_y CONFIG_BT_HCIVHCI
+              # 全模块化（回归 30007 可开机基线），仅 EVDI 内建
+              for sym in CONFIG_BT CONFIG_RFKILL; do
+                if ! grep -q "^${sym}=m$" out/.config; then
+                  echo "::error::${sym} 应保持 =m（回归 30007 可开机基线，避免首屏卡死）"
+                  grep -E "^(# )?${sym}(=| is not set)" out/.config || true
+                  exit 1
+                fi
+              done
+              require_config_m CONFIG_BT_HCIVHCI
               require_config_y CONFIG_DRM_LINDROID_EVDI
             fi
           fi
