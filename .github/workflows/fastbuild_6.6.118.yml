@@ -258,9 +258,21 @@ jobs:
       - name: 添加KernelSU及KPM补丁
         id: ksu_version
         run: |
+          set -euo pipefail
           cd kernel_workspace
+          apply_patch_checked() {
+            local patch_file="$1" strip="$2"
+            shift 2
+            if patch --batch --forward --dry-run -p"$strip" "$@" < "$patch_file"; then
+              patch --batch --forward -p"$strip" "$@" < "$patch_file"
+            elif patch --batch --reverse --dry-run -p"$strip" "$@" < "$patch_file"; then
+              echo "✓ 已检测到补丁已完整应用：$patch_file"
+            else
+              echo "::error::补丁无法正向应用，且无法确认已完整应用：$patch_file"
+              exit 1
+            fi
+          }
           if [[ "${{ github.event.inputs.ksu_type }}" == "sukisu" ]]; then
-            set -euo pipefail
             echo "正在配置 SukiSU-Nova 官方最新提交..."
             if [[ "${{ github.event.inputs.susfs_enable }}" == "true" ]]; then
               # builtin 分支携带 SUSFS Kconfig；必须与官方 builtin 分支当前 HEAD 精确一致。
@@ -332,13 +344,23 @@ jobs:
               exit 1
             fi
 
-            KSU_COMMIT_COUNT=$(curl --fail --silent --show-error --location --retry 3 --retry-delay 2 --head \
-              "https://api.github.com/repos/SukiSU-Nova/SukiSU-Nova/commits?sha=$KSU_VERSION_BRANCH&per_page=1" \
-              | tr -d '\r' \
-              | sed -nE 's/.*[?&]page=([0-9]+)>;[[:space:]]*rel="last".*/\1/p' \
-              | tail -n1)
+            KSU_COMMIT_COUNT=""
+            for attempt in 1 2 3 4 5; do
+              KSU_COMMIT_COUNT=$(curl --silent --show-error --location --head \
+                --header "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
+                --header "Accept: application/vnd.github+json" \
+                "https://api.github.com/repos/SukiSU-Nova/SukiSU-Nova/commits?sha=$KSU_VERSION_BRANCH&per_page=1" \
+                | tr -d '\r' \
+                | sed -nE 's/.*[?&]page=([0-9]+)>;[[:space:]]*rel="last".*/\1/p' \
+                | tail -n1)
+              if [[ "$KSU_COMMIT_COUNT" =~ ^[0-9]+$ ]]; then
+                break
+              fi
+              echo "::warning::SukiSU API 第 $attempt 次请求失败，5 秒后重试..."
+              sleep 5
+            done
             if [[ ! "$KSU_COMMIT_COUNT" =~ ^[0-9]+$ ]]; then
-              echo "::error::无法从 SukiSU-Nova 官方 API 获取 $KSU_VERSION_BRANCH 分支提交总数，拒绝生成错误版本号"
+              echo "::error::无法从 SukiSU-Nova 官方 API 获取 $KSU_VERSION_BRANCH 分支提交总数（含认证后仍失败），拒绝生成错误版本号"
               exit 1
             fi
             KSU_VERSION=$((KSU_VERSION_BASE + KSU_COMMIT_COUNT - KSU_VERSION_OFFSET))
@@ -376,7 +398,7 @@ jobs:
             sed -i "s/KSU_VERSION_TAG_FALLBACK := v0.0.1/KSU_VERSION_TAG_FALLBACK := $KSU_GIT_TAG/g" kernel/Kbuild
             cd ../common/drivers/kernelsu
             wget https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/$GITHUB_REF_NAME/other_patch/apk_sign.patch
-            patch -p2 -N -F 3 < apk_sign.patch || true
+            apply_patch_checked apk_sign.patch 2 -F 3
           elif [[ ${{ github.event.inputs.ksu_type }} == "ksu" ]]; then
             echo "正在配置原版 KernelSU (tiann/KernelSU)..."
             curl -LSs "https://raw.githubusercontent.com/tiann/KernelSU/refs/heads/main/kernel/setup.sh" | bash -s main
@@ -388,31 +410,23 @@ jobs:
           else
             echo "已选择无内置KernelSU模式，跳过KernelSU配置..."
           fi
-            cd ./KernelSU
-
-            echo "===== SukiSU commit ====="
-            git rev-parse HEAD
-
-            echo "===== KPM 相关源码位置 ====="
-            grep -RnsE 'sukisu_kpm_version|Stub function called' \
-            kernel --include='*.c' --include='*.h' || true
-
-            echo "===== KPM 配置定义 ====="
-            grep -RnsE 'config KPM|CONFIG_KPM' \
-            kernel --include='Kconfig*' --include='*.h' || true
-
-
-            echo "===== KPM stub implementation ====="
-            sed -n '1,150p' kernel/extension/kpm/kpm.c
-
-            echo "===== KPM implementation files ====="
-            find kernel/extension/kpm -maxdepth 3 -type f -print
-
-            echo "===== KPM patch repository references ====="
-            grep -RnsE 'KernelPatch|KPM.*patch|kpm.*patch' \
-            ../ --include='*.sh' --include='*.yml' \
-            --include='*.yaml' --include='*.patch' \
-            --exclude-dir=.git 2>/dev/null | head -n 100 || true
+          if [[ "${{ github.event.inputs.ksu_type }}" == "sukisu" ]]; then
+            (
+              cd ./KernelSU
+              echo "===== SukiSU commit ====="
+              git rev-parse HEAD
+              echo "===== KPM 相关源码位置 ====="
+              grep -RnsE 'sukisu_kpm_version|Stub function called' kernel --include='*.c' --include='*.h' || true
+              echo "===== KPM 配置定义 ====="
+              grep -RnsE 'config KPM|CONFIG_KPM' kernel --include='Kconfig*' --include='*.h' || true
+              echo "===== KPM stub implementation ====="
+              sed -n '1,150p' kernel/extension/kpm/kpm.c
+              echo "===== KPM implementation files ====="
+              find kernel/extension/kpm -maxdepth 3 -type f -print
+              echo "===== KPM patch repository references ====="
+              grep -RnsE 'KernelPatch|KPM.*patch|kpm.*patch' ../ --include='*.sh' --include='*.yml' --include='*.yaml' --include='*.patch' --exclude-dir=.git 2>/dev/null | head -n 100 || true
+            )
+          fi
 
       - name: 应用官方 SUSFS 补丁
         id: susfs_version
@@ -421,20 +435,18 @@ jobs:
           set -euo pipefail
           cd kernel_workspace
           SUSFS_REPO="https://gitlab.com/simonpunk/susfs4ksu.git"
-          SUSFS_BRANCH="gki-${ANDROID_VERSION}-${KERNEL_VERSION}"
-          SUSFS_REMOTE_HEAD=$(git ls-remote "$SUSFS_REPO" "refs/heads/$SUSFS_BRANCH" | awk 'NR==1 {print $1}')
-          if [[ ! "$SUSFS_REMOTE_HEAD" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "::error::无法从官方 SUSFS 仓库解析分支 $SUSFS_BRANCH 的最新提交"
-            exit 1
-          fi
-          echo "官方 SUSFS 仓库：$SUSFS_REPO"
-          echo "官方 SUSFS 分支：$SUSFS_BRANCH"
-          echo "官方 SUSFS 最新提交：$SUSFS_REMOTE_HEAD"
+          # 【卡首屏修复】SUSFS 钉在 f98f082：turbo6 实测 94986ea8+ 的内核侧改动
+          # （fsnotify sdcard monitor、selinux avc 重构、542 符号构建期隐藏）
+          # 导致一加 OKI 6.6.118 树上首次开机卡死在第一屏；f98f082 是
+          # 30007（已验证正常）使用的最后一个版本。
+          SUSFS_COMMIT="f98f08223bbf469cc0a1542166383d253557fc32"
+          echo "SUSFS 钉定提交：$SUSFS_COMMIT"
 
-          git clone --depth=1 --branch "$SUSFS_BRANCH" "$SUSFS_REPO" susfs4ksu
-          SUSFS_COMMIT=$(git -C susfs4ksu rev-parse HEAD)
-          if [[ "$SUSFS_COMMIT" != "$SUSFS_REMOTE_HEAD" ]]; then
-            echo "::error::SUSFS checkout 与官方分支最新 HEAD 不一致：期望 $SUSFS_REMOTE_HEAD，实际 $SUSFS_COMMIT"
+          git clone "$SUSFS_REPO" susfs4ksu
+          git -C susfs4ksu checkout -q "$SUSFS_COMMIT"
+          ACTUAL=$(git -C susfs4ksu rev-parse HEAD)
+          if [[ "$ACTUAL" != "$SUSFS_COMMIT" ]]; then
+            echo "::error::SUSFS checkout 与钉定提交不一致：期望 $SUSFS_COMMIT，实际 $ACTUAL"
             exit 1
           fi
           SUSFS_KERNEL_PATCH="./susfs4ksu/kernel_patches/50_add_susfs_in_gki-${ANDROID_VERSION}-${KERNEL_VERSION}.patch"
@@ -471,9 +483,9 @@ jobs:
             echo "SukiSU-Nova builtin 自带 SUSFS Kconfig；仅应用官方内核侧 SUSFS 补丁，跳过 KernelSU bridge 补丁。"
           fi
           echo "SUSFS_COMMIT=$SUSFS_COMMIT" >> "$GITHUB_ENV"
-          echo "SUSFS_BRANCH=$SUSFS_BRANCH" >> "$GITHUB_ENV"
+          echo "SUSFS_BRANCH=pinned-f98f082" >> "$GITHUB_ENV"
           echo "susfs_commit=$SUSFS_COMMIT" >> "$GITHUB_OUTPUT"
-          echo "✓ 官方 SUSFS $SUSFS_BRANCH@$SUSFS_COMMIT 已检出并应用"
+          echo "✓ SUSFS $SUSFS_COMMIT 已检出并应用（钉定版本）"
           
       - name: 兼容 SukiSU SUSFS_INLINE 的可选 preinit 接口
         if: ${{ (github.event.inputs.ksu_type) == 'sukisu' && (inputs.susfs_enable) }}
