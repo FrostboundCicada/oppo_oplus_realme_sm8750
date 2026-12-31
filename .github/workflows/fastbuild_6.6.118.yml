@@ -783,8 +783,7 @@ jobs:
           # Droidspaces 容器完整能力：CPU 配额与 pids 限制
           echo "CONFIG_CFS_BANDWIDTH=y" >> ./common/arch/arm64/configs/gki_defconfig
           echo "CONFIG_CGROUP_PIDS=y" >> ./common/arch/arm64/configs/gki_defconfig
-          # 现代防火墙 / nftables 与块层 IO 延迟统计
-          echo "CONFIG_NF_TABLES=y" >> ./common/arch/arm64/configs/gki_defconfig
+          # nftables：随 Kernel_6.6.patch 回退暂不启用（netns ext 依赖）
           echo "CONFIG_BLK_CGROUP_IOLATENCY=y" >> ./common/arch/arm64/configs/gki_defconfig
           # 注意：CONFIG_HMBIRD_SCHED、CONFIG_LRU_GEN[_ENABLED]、CONFIG_ZRAM_WRITEBACK
           # 已由上游 gki_defconfig 启用，此处不重复添加。
@@ -928,9 +927,12 @@ jobs:
             echo "CONFIG_NETFILTER_XT_TARGET_LOG=y" >> ./arch/arm64/configs/gki_defconfig
             echo "CONFIG_NETFILTER_XT_MATCH_RECENT=y" >> ./arch/arm64/configs/gki_defconfig
             echo "CONFIG_NTSYNC=y" >> ./arch/arm64/configs/gki_defconfig
-            # LXC 支持 + KABI 兼容（overlayfs / netns / nftables / cgroup / module）
-            wget https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/$GITHUB_REF_NAME/droidspaces_patch/Kernel_6.6.patch
-            apply_patch_checked Kernel_6.6.patch 1 -F 3
+            # 【闪屏重启修复】回退 Kernel_6.6.patch（LXC/KABI）：其
+            # module/version.c check_version→1 + module/main.c sig_ok=true
+            # 会放行 MODVERSIONS CRC 不匹配的 vendor ko 静默加载，struct
+            # 错位导致 turbo6 早期 panic（2 秒闪屏重启）。NF_TABLES 的
+            # netns ext 指针化依赖该补丁，一并回退（NF_TABLES 保持 n）。
+            # LXC 需求请用 Droidspaces standard 模式。
             if [[ "${{ github.event.inputs.droidspaces_enable }}" == "extend" ]]; then
               echo "正在启用容器环境扩展支持..."
               # 卡首屏修复：完全回归 30007/261229090749 可开机基线，
@@ -1164,7 +1166,7 @@ jobs:
           fi
           if [[ "${{ github.event.inputs.droidspaces_enable }}" != "false" ]]; then
             echo "===== DroidSpaces 最终配置 ====="
-            for sym in CONFIG_PID_NS CONFIG_IPC_NS CONFIG_USER_NS CONFIG_SYSVIPC CONFIG_DEVTMPFS CONFIG_NAMESPACES CONFIG_POSIX_MQUEUE CONFIG_NTSYNC CONFIG_CFS_BANDWIDTH CONFIG_CGROUP_PIDS CONFIG_NF_TABLES CONFIG_NETFILTER_XT_MATCH_ADDRTYPE CONFIG_NETFILTER_XT_TARGET_LOG CONFIG_NETFILTER_XT_MATCH_RECENT; do
+            for sym in CONFIG_PID_NS CONFIG_IPC_NS CONFIG_USER_NS CONFIG_SYSVIPC CONFIG_DEVTMPFS CONFIG_NAMESPACES CONFIG_POSIX_MQUEUE CONFIG_NTSYNC CONFIG_CFS_BANDWIDTH CONFIG_CGROUP_PIDS CONFIG_NETFILTER_XT_MATCH_ADDRTYPE CONFIG_NETFILTER_XT_TARGET_LOG CONFIG_NETFILTER_XT_MATCH_RECENT; do
               require_config_y "$sym"
             done
             if [[ "${{ github.event.inputs.droidspaces_enable }}" == "extend" ]]; then
