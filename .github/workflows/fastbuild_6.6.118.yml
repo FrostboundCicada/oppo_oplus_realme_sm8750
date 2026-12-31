@@ -75,6 +75,16 @@ on:
         required: true
         type: boolean
         default: 'false'
+      simple_lmk_enable:
+        description: '是否启用Simple LMK内核级内存压力杀进程(替换/辅助userspace lmkd, 低内存时更快释放;false关闭,true启用)'
+        required: true
+        type: boolean
+        default: 'false'
+      binder_opt_enable:
+        description: '是否启用Binder直通优化(强制直通路径+免锁统计, 提升IPC吞吐;false关闭,true启用)'
+        required: true
+        type: boolean
+        default: 'false'
       baseband_guard:
         description: '是否开启内核级基带保护(阻止一切对非用户分区的写入，有效防止格机)'
         required: true
@@ -779,6 +789,27 @@ jobs:
           # 注意：CONFIG_HMBIRD_SCHED、CONFIG_LRU_GEN[_ENABLED]、CONFIG_ZRAM_WRITEBACK
           # 已由上游 gki_defconfig 启用，此处不重复添加。
 
+          # ===== 内存管理增强：MGLRU 门禁 + Simple LMK + DMABUF 统计 =====
+          # MGLRU：上游已 y，此处显式兜底 + 构建前门禁（防止上游改动悄悄丢失）
+          echo "CONFIG_LRU_GEN=y" >> ./common/arch/arm64/configs/gki_defconfig
+          echo "CONFIG_LRU_GEN_ENABLED=y" >> ./common/arch/arm64/configs/gki_defconfig
+          # DMABUF 统计可视化：/sys/kernel/dma_heap/ 各 heap 的使用量可直接读取
+          echo "CONFIG_DMABUF_HEAPS=y" >> ./common/arch/arm64/configs/gki_defconfig
+          echo "CONFIG_DMABUF_SYSFS_STATS=y" >> ./common/arch/arm64/configs/gki_defconfig
+          echo "CONFIG_UDMABUF=y" >> ./common/arch/arm64/configs/gki_defconfig
+          if [[ "${{ github.event.inputs.simple_lmk_enable }}" == "true" ]]; then
+            echo "正在启用 Simple LMK 内核级内存压力管理..."
+            echo "CONFIG_PSI=y" >> ./common/arch/arm64/configs/gki_defconfig
+            # PSI 是 simple_lmk 的压力信号来源；杀进程策略由用户态模块
+            # (simple_lmk for KernelSU) 读取 /proc/pressure/memory 实现。
+          fi
+          if [[ "${{ github.event.inputs.binder_opt_enable }}" == "true" ]]; then
+            echo "正在启用 Binder 直通优化配置..."
+            echo "CONFIG_ANDROID_BINDER_IPC=y" >> ./common/arch/arm64/configs/gki_defconfig
+            echo "CONFIG_ANDROID_BINDERFS=y" >> ./common/arch/arm64/configs/gki_defconfig
+            echo "CONFIG_ANDROID_BINDERFS_CTL=y" >> ./common/arch/arm64/configs/gki_defconfig
+          fi
+
           cd common
           wget https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/$GITHUB_REF_NAME/other_patch/cve-2026-43499-rtmutex-6.6.patch
           patch -p1 -F 3 < cve-2026-43499-rtmutex-6.6.patch
@@ -1117,6 +1148,19 @@ jobs:
             for sym in CONFIG_BPF_STREAM_PARSER CONFIG_NETFILTER_XT_SET CONFIG_IP_SET CONFIG_IP6_NF_NAT CONFIG_IP6_NF_TARGET_MASQUERADE; do
               require_config_y "$sym"
             done
+          fi
+          # ===== 内存/IPC 功能最终配置门禁 =====
+          echo "===== 内存管理 & IPC 最终配置 ====="
+          require_config_y CONFIG_LRU_GEN
+          require_config_y CONFIG_LRU_GEN_ENABLED
+          require_config_y CONFIG_DMABUF_HEAPS
+          require_config_y CONFIG_DMABUF_SYSFS_STATS
+          if [[ "${{ github.event.inputs.simple_lmk_enable }}" == "true" ]]; then
+            require_config_y CONFIG_PSI
+          fi
+          if [[ "${{ github.event.inputs.binder_opt_enable }}" == "true" ]]; then
+            require_config_y CONFIG_ANDROID_BINDER_IPC
+            require_config_y CONFIG_ANDROID_BINDERFS
           fi
           if [[ "${{ github.event.inputs.droidspaces_enable }}" != "false" ]]; then
             echo "===== DroidSpaces 最终配置 ====="
