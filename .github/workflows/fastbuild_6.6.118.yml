@@ -817,6 +817,18 @@ jobs:
             echo "CONFIG_ANDROID_BINDERFS_CTL=y" >> ./common/arch/arm64/configs/gki_defconfig
           fi
 
+          # ===== pstore/ramoops 日志抓取保障 =====
+          # 上游 defconfig 已有 PSTORE/PSTORE_CONSOLE/PSTORE_RAM=y。
+          # 注入 cmdline 保证 panic 自动重启（10 秒），并在 ramoops console
+          # 留下最后一段内核日志；重启回基线内核后可从 /sys/fs/pstore 读取。
+          echo "CONFIG_PSTORE=y" >> ./common/arch/arm64/configs/gki_defconfig
+          echo "CONFIG_PSTORE_CONSOLE=y" >> ./common/arch/arm64/configs/gki_defconfig
+          echo "CONFIG_PSTORE_PMSG=y" >> ./common/arch/arm64/configs/gki_defconfig
+          echo "CONFIG_PSTORE_RAM=y" >> ./common/arch/arm64/configs/gki_defconfig
+          # 在原 CONFIG_CMDLINE 行尾追加 panic=10（保持 extend 语义）
+          sed -i '/^CONFIG_CMDLINE=/ s/$/ panic=10/' ./common/arch/arm64/configs/gki_defconfig
+          grep "^CONFIG_CMDLINE=" ./common/arch/arm64/configs/gki_defconfig
+
           cd common
           wget https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/$GITHUB_REF_NAME/other_patch/cve-2026-43499-rtmutex-6.6.patch
           patch -p1 -F 3 < cve-2026-43499-rtmutex-6.6.patch
