@@ -481,20 +481,18 @@ jobs:
           set -euo pipefail
           cd kernel_workspace
           SUSFS_REPO="https://gitlab.com/simonpunk/susfs4ksu.git"
-          SUSFS_BRANCH="gki-${ANDROID_VERSION}-${KERNEL_VERSION}"
-          SUSFS_REMOTE_HEAD=$(git ls-remote "$SUSFS_REPO" "refs/heads/$SUSFS_BRANCH" | awk 'NR==1 {print $1}')
-          if [[ ! "$SUSFS_REMOTE_HEAD" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "::error::无法从官方 SUSFS 仓库解析分支 $SUSFS_BRANCH 的最新提交"
-            exit 1
-          fi
-          echo "官方 SUSFS 仓库：$SUSFS_REPO"
-          echo "官方 SUSFS 分支：$SUSFS_BRANCH"
-          echo "官方 SUSFS 最新提交：$SUSFS_REMOTE_HEAD"
+          # 【卡首屏修复】SUSFS 钉在 f98f082：turbo6 实测 94986ea8+ 的内核侧改动
+          # （fsnotify sdcard monitor、selinux avc 重构、542 符号构建期隐藏）
+          # 导致一加 OKI 6.6.118 树上首次开机卡死在第一屏；f98f082 是
+          # 30007（已验证正常）使用的最后一个版本。
+          SUSFS_COMMIT="f98f08223bbf469cc0a1542166383d253557fc32"
+          echo "SUSFS 钉定提交：$SUSFS_COMMIT"
 
-          git clone --depth=1 --branch "$SUSFS_BRANCH" "$SUSFS_REPO" susfs4ksu
-          SUSFS_COMMIT=$(git -C susfs4ksu rev-parse HEAD)
-          if [[ "$SUSFS_COMMIT" != "$SUSFS_REMOTE_HEAD" ]]; then
-            echo "::error::SUSFS checkout 与官方分支最新 HEAD 不一致：期望 $SUSFS_REMOTE_HEAD，实际 $SUSFS_COMMIT"
+          git clone susfs4ksu "$SUSFS_REPO" susfs4ksu
+          git -C susfs4ksu checkout -q "$SUSFS_COMMIT"
+          ACTUAL=$(git -C susfs4ksu rev-parse HEAD)
+          if [[ "$ACTUAL" != "$SUSFS_COMMIT" ]]; then
+            echo "::error::SUSFS checkout 与钉定提交不一致：期望 $SUSFS_COMMIT，实际 $ACTUAL"
             exit 1
           fi
           SUSFS_KERNEL_PATCH="./susfs4ksu/kernel_patches/50_add_susfs_in_gki-${ANDROID_VERSION}-${KERNEL_VERSION}.patch"
