@@ -80,6 +80,11 @@ on:
         required: true
         type: boolean
         default: 'false'
+      mem_enh_enable:
+        description: '是否启用内存增强配置(MGLRU/DMABUF/PSI/Binder兜底;二分用)'
+        required: true
+        type: boolean
+        default: 'false'
       f2fs_backport_enable:
         description: '是否应用ACK F2FS回移植补丁(二分定位用;false关闭,true启用)'
         required: true
@@ -803,25 +808,27 @@ jobs:
           # 注意：CONFIG_HMBIRD_SCHED、CONFIG_LRU_GEN[_ENABLED]、CONFIG_ZRAM_WRITEBACK
           # 已由上游 gki_defconfig 启用，此处不重复添加。
 
-          # ===== 内存管理增强：MGLRU 门禁 + Simple LMK + DMABUF 统计 =====
-          # MGLRU：上游已 y，此处显式兜底 + 构建前门禁（防止上游改动悄悄丢失）
-          echo "CONFIG_LRU_GEN=y" >> ./common/arch/arm64/configs/gki_defconfig
-          echo "CONFIG_LRU_GEN_ENABLED=y" >> ./common/arch/arm64/configs/gki_defconfig
-          # DMABUF 统计可视化：/sys/kernel/dma_heap/ 各 heap 的使用量可直接读取
-          echo "CONFIG_DMABUF_HEAPS=y" >> ./common/arch/arm64/configs/gki_defconfig
-          echo "CONFIG_DMABUF_SYSFS_STATS=y" >> ./common/arch/arm64/configs/gki_defconfig
-          echo "CONFIG_UDMABUF=y" >> ./common/arch/arm64/configs/gki_defconfig
-          if [[ "${{ github.event.inputs.simple_lmk_enable }}" == "true" ]]; then
-            echo "正在启用 Simple LMK 内核级内存压力管理..."
-            echo "CONFIG_PSI=y" >> ./common/arch/arm64/configs/gki_defconfig
-            # PSI 是 simple_lmk 的压力信号来源；杀进程策略由用户态模块
-            # (simple_lmk for KernelSU) 读取 /proc/pressure/memory 实现。
-          fi
-          if [[ "${{ github.event.inputs.binder_opt_enable }}" == "true" ]]; then
-            echo "正在启用 Binder 直通优化配置..."
-            echo "CONFIG_ANDROID_BINDER_IPC=y" >> ./common/arch/arm64/configs/gki_defconfig
-            echo "CONFIG_ANDROID_BINDERFS=y" >> ./common/arch/arm64/configs/gki_defconfig
-            echo "CONFIG_ANDROID_BINDERFS_CTL=y" >> ./common/arch/arm64/configs/gki_defconfig
+          if [[ "${{ github.event.inputs.mem_enh_enable }}" == "true" ]]; then
+            # ===== 内存管理增强：MGLRU 门禁 + Simple LMK + DMABUF 统计 =====
+            # MGLRU：上游已 y，此处显式兜底 + 构建前门禁（防止上游改动悄悄丢失）
+            echo "CONFIG_LRU_GEN=y" >> ./common/arch/arm64/configs/gki_defconfig
+            echo "CONFIG_LRU_GEN_ENABLED=y" >> ./common/arch/arm64/configs/gki_defconfig
+            # DMABUF 统计可视化：/sys/kernel/dma_heap/ 各 heap 的使用量可直接读取
+            echo "CONFIG_DMABUF_HEAPS=y" >> ./common/arch/arm64/configs/gki_defconfig
+            echo "CONFIG_DMABUF_SYSFS_STATS=y" >> ./common/arch/arm64/configs/gki_defconfig
+            echo "CONFIG_UDMABUF=y" >> ./common/arch/arm64/configs/gki_defconfig
+            if [[ "${{ github.event.inputs.simple_lmk_enable }}" == "true" ]]; then
+              echo "正在启用 Simple LMK 内核级内存压力管理..."
+              echo "CONFIG_PSI=y" >> ./common/arch/arm64/configs/gki_defconfig
+              # PSI 是 simple_lmk 的压力信号来源；杀进程策略由用户态模块
+              # (simple_lmk for KernelSU) 读取 /proc/pressure/memory 实现。
+            fi
+            if [[ "${{ github.event.inputs.binder_opt_enable }}" == "true" ]]; then
+              echo "正在启用 Binder 直通优化配置..."
+              echo "CONFIG_ANDROID_BINDER_IPC=y" >> ./common/arch/arm64/configs/gki_defconfig
+              echo "CONFIG_ANDROID_BINDERFS=y" >> ./common/arch/arm64/configs/gki_defconfig
+              echo "CONFIG_ANDROID_BINDERFS_CTL=y" >> ./common/arch/arm64/configs/gki_defconfig
+            fi
           fi
 
           # ===== pstore/ramoops 日志抓取保障 =====
